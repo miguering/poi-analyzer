@@ -11,7 +11,7 @@ export type Mark = 'pendiente' | 'propuesto' | 'descartado';
 export const POI_TYPES: Record<PoiType, string> = {
   stop: 'Poképarada',
   gym: 'Gimnasio',
-  powerspot: 'Power spot',
+  powerspot: 'Nodo energético',
   wayspot: 'Wayspot fuera de Pokémon GO',
 };
 export const MARKS: Record<Mark, string> = {
@@ -40,8 +40,13 @@ export class Store {
   occupied = new Set<string>();
   reviewed = new Set<string>();
   marks = new Map<string, Mark>();
-  /** L14 → celdas L17 ocupadas, derivado de los POIs y de las marcas a mano. */
-  private byL14 = new Map<string, Set<string>>();
+  /**
+   * Paradas y gimnasios por L14. Se cuenta cada POI: aunque lo normal es uno por
+   * L17, si Wayfarer dice que hay dos en la misma celda, son dos. Una celda
+   * marcada a mano suma uno solo mientras no haya ningún POI que la explique.
+   */
+  private counts = new Map<string, number>();
+  private occupiedL17 = new Set<string>();
   private byL17 = new Map<string, Poi[]>();
 
   constructor(
@@ -59,10 +64,10 @@ export class Store {
   }
 
   isOccupied(l17: string): boolean {
-    return this.byL14.get(l14Of(l17))?.has(l17) ?? false;
+    return this.occupiedL17.has(l17);
   }
   count(l14: string): number {
-    return this.byL14.get(l14)?.size ?? 0;
+    return this.counts.get(l14) ?? 0;
   }
   poisIn(l17: string): Poi[] {
     return this.byL17.get(l17) ?? [];
@@ -132,20 +137,22 @@ export class Store {
   }
 
   private index(): void {
-    this.byL14.clear();
+    this.counts.clear();
+    this.occupiedL17.clear();
     this.byL17.clear();
-    const use = (l17: string) => {
+    const add = (l17: string) => {
       const l14 = l14Of(l17);
-      const set = this.byL14.get(l14) ?? new Set<string>();
-      set.add(l17);
-      this.byL14.set(l14, set);
+      this.occupiedL17.add(l17);
+      this.counts.set(l14, this.count(l14) + 1);
     };
-    this.occupied.forEach(use);
     for (const p of this.pois.values()) {
       const l17 = l17Of(p);
-      this.byL17.set(l17, [...(this.byL17.get(l17) ?? []), p]);
-      if (occupies(p)) use(l17);
+      const here = this.byL17.get(l17);
+      if (here) here.push(p);
+      else this.byL17.set(l17, [p]);
+      if (occupies(p)) add(l17);
     }
+    for (const l17 of this.occupied) if (!this.occupiedL17.has(l17)) add(l17);
   }
 
   private commit(): void {

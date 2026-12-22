@@ -12,29 +12,50 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import type { Candidate, CellSummary } from './analysis';
 import { gymReachable } from './analysis';
+import { t } from './i18n';
+import { isDark, type Settings } from './settings';
 import { cellCenter, cellRing, parseKey, type Bounds, type LatLng } from './s2';
 import type { Mark, Poi } from './store';
 
 setWorkerUrl(new URL(workerUrl, location.href).href);
 
-const STREETS = 'https://tiles.openfreemap.org/styles/positron';
-const SATELLITE: StyleSpecification = {
+const OPENFREEMAP = 'https://tiles.openfreemap.org';
+const raster = (tiles: string[], attribution: string, maxzoom: number, tileSize = 256): StyleSpecification => ({
   version: 8,
-  glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
-  sources: {
-    pnoa: {
-      type: 'raster',
-      tileSize: 256,
-      maxzoom: 19,
-      attribution: 'PNOA © <a href="https://www.ign.es">IGN España</a>',
-      tiles: [
+  glyphs: `${OPENFREEMAP}/fonts/{fontstack}/{range}.pbf`,
+  sources: { base: { type: 'raster', tiles, tileSize, maxzoom, attribution } },
+  layers: [{ id: 'base', type: 'raster', source: 'base' }],
+});
+const OSM_CREDIT = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+
+/** `lines` dice si las celdas y rótulos deben ser claros para leerse encima. */
+function basemapStyle(s: Settings): { style: string | StyleSpecification; lines: 'light' | 'dark' } {
+  const id = s.basemap === 'auto' ? (isDark(s.theme) ? 'dark' : 'light') : s.basemap;
+  switch (id) {
+    case 'dark':
+      return { style: `${OPENFREEMAP}/styles/fiord`, lines: 'light' };
+    case 'color':
+      return { style: `${OPENFREEMAP}/styles/liberty`, lines: 'dark' };
+    case 'osm':
+      return { style: raster(['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], OSM_CREDIT, 19), lines: 'dark' };
+    case 'voyager': {
+      const key = encodeURIComponent(s.cartoKey);
+      const tiles = ['a', 'b', 'c', 'd'].map(
+        (h) => `https://${h}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png?key=${key}`,
+      );
+      return { style: raster(tiles, `${OSM_CREDIT} © <a href="https://carto.com/attributions">CARTO</a>`, 20), lines: 'dark' };
+    }
+    case 'satellite': {
+      const tiles = [
         'https://www.ign.es/wmts/pnoa-ma?service=WMTS&request=GetTile&version=1.0.0&layer=OI.OrthoimageCoverage' +
           '&style=default&format=image/jpeg&tilematrixset=GoogleMapsCompatible&tilematrix={z}&tilerow={y}&tilecol={x}',
-      ],
-    },
-  },
-  layers: [{ id: 'pnoa', type: 'raster', source: 'pnoa' }],
-};
+      ];
+      return { style: raster(tiles, 'PNOA © <a href="https://www.ign.es">IGN España</a>', 19), lines: 'light' };
+    }
+    default:
+      return { style: `${OPENFREEMAP}/styles/positron`, lines: 'dark' };
+  }
+}
 
 const SOURCES = ['l14', 'l14-label', 'l17', 'candidates', 'pois', 'selected'] as const;
 type SourceId = (typeof SOURCES)[number];
@@ -73,18 +94,20 @@ export type Hit = { kind: 'candidate' | 'poi'; id: string } | { kind: 'point'; a
 export class MapView {
   readonly map: MapLibre;
   private readonly data = new Map<SourceId, Data>(SOURCES.map((s) => [s, collection([])]));
-  private satellite = false;
+  private lines: 'light' | 'dark';
 
-  constructor(start: { center: LngLatLike; zoom: number }, onMove: () => void, onHit: (hit: Hit) => void) {
+  constructor(settings: Settings, start: { center: LngLatLike; zoom: number }, onMove: () => void, onHit: (hit: Hit) => void) {
+    const { style, lines } = basemapStyle(settings);
+    this.lines = lines;
     this.map = new MapLibre({
       container: 'map',
-      style: STREETS,
+      style,
       ...start,
       hash: 'mapa',
       maxZoom: 20,
       dragRotate: false,
       pitchWithRotate: false,
-      attributionControl: { compact: true, customAttribution: 'Candidatos © colaboradores de OpenStreetMap' },
+      attributionControl: { compact: true, customAttribution: t('Candidatos © colaboradores de OpenStreetMap') },
     });
     this.map.touchZoomRotate.disableRotation();
     this.map.addControl(new NavigationControl({ showCompass: false }), 'top-right');
@@ -125,10 +148,10 @@ export class MapView {
     return this.map.getZoom();
   }
 
-  toggleSatellite(): boolean {
-    this.satellite = !this.satellite;
-    this.map.setStyle(this.satellite ? SATELLITE : STREETS, { diff: false });
-    return this.satellite;
+  setBasemap(settings: Settings): void {
+    const { style, lines } = basemapStyle(settings);
+    this.lines = lines;
+    this.map.setStyle(style, { diff: false });
   }
 
   goTo(p: LatLng, zoom = Math.max(this.zoom, 17)): void {
@@ -155,12 +178,14 @@ export class MapView {
       'l14-label',
       l14.map((s) => {
         const text = !s.missing
-          ? `${s.count} · completa`
-          : s.reviewed
-            ? `${s.count} · ${s.missing === 1 ? 'falta 1' : `faltan ${s.missing}`}`
-            : s.count
-              ? `${s.count} · sin revisar`
-              : 'sin revisar';
+          ? t('{n} · completa', { n: s.count })
+          : !s.reviewed
+            ? s.count
+              ? t('{n} · sin revisar', { n: s.count })
+              : t('sin revisar')
+            : s.missing === 1
+              ? t('{n} · falta 1', { n: s.count })
+              : t('{n} · faltan {m}', { n: s.count, m: s.missing });
         return point(cellCenter(parseKey(s.l14)), { text, reviewed: s.reviewed });
       }),
     );
@@ -203,8 +228,8 @@ export class MapView {
       if (!m.hasImage(`poi-${type}`)) m.addImage(`poi-${type}`, diamond(color), { pixelRatio: 2 });
     }
     for (const id of SOURCES) if (!m.getSource(id)) m.addSource(id, { type: 'geojson', data: this.data.get(id)! });
-    const line = this.satellite ? '#ffffff' : '#14342f';
-    const halo = this.satellite ? '#14342f' : '#ffffff';
+    const line = this.lines === 'light' ? '#ffffff' : '#14342f';
+    const halo = this.lines === 'light' ? '#0c1f1c' : '#ffffff';
     const font = ['Noto Sans Bold'];
 
     m.addLayer({

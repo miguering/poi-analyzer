@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         POI Analyzer: captura de Wayfarer
 // @namespace    poi-analyzer
-// @version      0.1.0
+// @version      0.1.1
 // @description  Envía a POI Analyzer los Wayspots que el mapa de Wayfarer ya ha cargado en tu navegador.
 // @match        https://wayfarer.scopely.com/*
 // @run-at       document-start
@@ -126,6 +126,8 @@
       button.addEventListener('click', send);
       document.body.append(button);
     }
-    button.textContent = `Enviar ${pois.size} POIs a POI Analyzer`;
+    button.textContent = /^(es|ca|gl|eu)/i.test(navigator.language)
+      ? `Enviar ${pois.size} POIs a POI Analyzer`
+      : `Send ${pois.size} POIs to POI Analyzer`;
   }
 })();

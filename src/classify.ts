@@ -1,3 +1,5 @@
+import { t } from './i18n';
+
 /**
  * Traduce etiquetas de OpenStreetMap a candidatos. Nada se descarta: lo que
  * difícilmente se acepte queda en un nivel inferior, con el motivo a la vista.
@@ -50,7 +52,7 @@ export const CATEGORIES: Record<Category, string> = {
 type Rule = [key: string, values: string | null, category: Category, label: string, level: Level, why: string];
 
 // Gana la primera regla que encaje: van de lo más concreto a lo más genérico.
-const RULES: Rule[] = [
+export const RULES: Rule[] = [
   ['amenity', 'school|kindergarten|childcare', 'otros', 'Centro escolar', 'no', 'Los colegios y guarderías son motivo de rechazo.'],
   ['amenity', 'hospital|clinic|police|fire_station|prison', 'otros', 'Servicio de emergencia o seguridad', 'no', 'No se aceptan lugares que puedan estorbar a emergencias o seguridad.'],
   ['amenity', 'stripclub|brothel|love_hotel|swingerclub', 'otros', 'Local para adultos', 'no', 'Los locales para adultos son motivo de rechazo.'],
@@ -161,5 +163,5 @@ export function classify(tags: Tags): Verdict {
 }
 
 export function titleOf(tags: Tags, v: Verdict): string {
-  return tags.name || tags['name:es'] || tags.inscription?.slice(0, 60) || v.label;
+  return tags.name || tags['name:es'] || tags.inscription?.slice(0, 60) || t(v.label);
 }

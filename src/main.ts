@@ -1,6 +1,8 @@
 import './style.css';
 import { gymReachable, matches, score, summarize, toCandidate, type Candidate, type CellSummary, type Filters } from './analysis';
 import { listenForCapture } from './bridge';
+import { getLang, LANGS, setLang, t, type Lang } from './i18n';
+import { BASEMAPS, isDark, loadSettings, onSystemTheme, saveSettings, THEMES, type BasemapId, type Theme } from './settings';
 import { CATEGORIES, LEVELS, type Category, type Level } from './classify';
 import { h, link } from './dom';
 import { parseFile, reviewedCells } from './importer';
@@ -22,6 +24,10 @@ const content = $('content');
 const panel = $('panel');
 const notice = $('notice');
 
+const settings = loadSettings();
+setLang(settings.lang);
+applyTheme();
+
 const candidates = new Map<string, Candidate>();
 const filters: Filters = {
   levels: new Set<Level>(['alta', 'media', 'baja']),
@@ -39,9 +45,9 @@ let flashing: string | undefined;
 const store = new Store(
   localStorage,
   () => refresh(),
-  () => flash('No queda espacio en el navegador. Exporta tus datos para no perderlos.'),
+  () => flash(t('No queda espacio en el navegador. Exporta tus datos para no perderlos.')),
 );
-const view = new MapView({ center: START, zoom: 15 }, onMove, onHit);
+const view = new MapView(settings, { center: START, zoom: 15 }, onMove, onHit);
 const places = new PlaceLoader(
   (list) => {
     for (const p of list) candidates.set(p.id, toCandidate(p));
@@ -96,11 +102,11 @@ function renderNotice(): void {
   const button = (text: string, run: () => void) => h('button', { type: 'button', onclick: run }, text);
   let body: (Node | string)[] = [];
   if (flashing) body = [flashing];
-  else if (marking) body = ['Toca las celdas pequeñas que ya tengan poképarada o gimnasio'];
-  else if (view.zoom < MIN_LOAD_ZOOM) body = ['Acércate para buscar candidatos'];
-  else if (loader.pending) body = [`Buscando candidatos en OpenStreetMap (${loader.pending})`];
+  else if (marking) body = [t('Toca las celdas pequeñas que ya tengan poképarada o gimnasio')];
+  else if (view.zoom < MIN_LOAD_ZOOM) body = [t('Acércate para buscar candidatos')];
+  else if (loader.pending) body = [t('Buscando candidatos en OpenStreetMap ({n})', { n: loader.pending })];
   else if (loader.failed)
-    body = ['OpenStreetMap no ha respondido en parte del mapa.', button('Reintentar', () => places.retry(view.bounds))];
+    body = [t('OpenStreetMap no ha respondido en parte del mapa.'), button(t('Reintentar'), () => places.retry(view.bounds))];
   notice.replaceChildren(...body);
   notice.hidden = !body.length;
 }
@@ -120,7 +126,7 @@ function onHit(hit: Hit): void {
     const at = hit.kind === 'point' ? hit.at : (hit.kind === 'poi' ? store.pois : candidates).get(hit.id);
     if (!at) return;
     const l17 = l17Of(at);
-    if (store.poisIn(l17).some(occupies)) flash('Esa celda ya cuenta por un POI guardado.');
+    if (store.poisIn(l17).some(occupies)) flash(t('Esa celda ya cuenta por un POI guardado.'));
     else store.toggleOccupied(l17);
     return;
   }
@@ -171,25 +177,25 @@ function render(): void {
 }
 
 function tabs(): HTMLElement {
-  const names: Record<Tab, string> = { candidatos: 'Candidatos', celdas: 'Celdas', datos: 'Mis POIs' };
+  const names: Record<Tab, string> = { candidatos: t('Candidatos'), celdas: t('Celdas'), datos: t('Mis POIs') };
   return h(
     'div',
     { class: 'tabs', role: 'tablist' },
-    ...(Object.keys(names) as Tab[]).map((t) =>
+    ...(Object.keys(names) as Tab[]).map((k) =>
       h(
         'button',
         {
           type: 'button',
           role: 'tab',
-          id: `tab-${t}`,
-          'aria-selected': String(t === tab),
+          id: `tab-${k}`,
+          'aria-selected': String(k === tab),
           onclick: () => {
-            tab = t;
+            tab = k;
             render();
             content.scrollTop = 0;
           },
         },
-        names[t],
+        names[k],
       ),
     ),
   );
@@ -213,15 +219,15 @@ function candidatesTab(): HTMLElement[] {
   }
   const sorted = visible
     .map((c) => ({ c, s: score(c, store) }))
-    .sort((a, z) => z.s - a.s || a.c.title.localeCompare(z.c.title, 'es'))
+    .sort((a, z) => z.s - a.s || a.c.title.localeCompare(z.c.title, getLang()))
     .map((x) => x.c);
 
   const search = h('input', {
     id: 'filter',
     class: 'field',
     type: 'search',
-    placeholder: 'Filtrar por nombre o tipo',
-    'aria-label': 'Filtrar por nombre o tipo',
+    placeholder: t('Filtrar por nombre o tipo'),
+    'aria-label': t('Filtrar por nombre o tipo'),
     value: filters.text,
     oninput: (e) => {
       filters.text = (e.target as HTMLInputElement).value.trim();
@@ -240,24 +246,24 @@ function candidatesTab(): HTMLElement[] {
             type: 'button',
             id: `level-${l}`,
             class: 'chip',
-            title: LEVELS[l].hint,
+            title: t(LEVELS[l].hint),
             'aria-pressed': String(filters.levels.has(l)),
             onclick: () => toggle(filters.levels, l),
           },
           h('span', { class: `dot ${l}` }),
-          `${LEVELS[l].name} ${total[l]}`,
+          `${t(LEVELS[l].name)} ${total[l]}`,
         ),
       ),
     ),
     h(
       'details',
       { id: 'more' },
-      h('summary', {}, filters.categories.size || filters.onlyFree || filters.onlyGym ? 'Más filtros (activos)' : 'Más filtros'),
-      check('only-free', 'Solo en celdas L17 libres', filters.onlyFree, () => {
+      h('summary', {}, filters.categories.size || filters.onlyFree || filters.onlyGym ? t('Más filtros (activos)') : t('Más filtros')),
+      check('only-free', t('Solo en celdas L17 libres'), filters.onlyFree, () => {
         filters.onlyFree = !filters.onlyFree;
         refresh();
       }),
-      check('only-gym', 'Solo los que completarían un gimnasio', filters.onlyGym, () => {
+      check('only-gym', t('Solo los que completarían un gimnasio'), filters.onlyGym, () => {
         filters.onlyGym = !filters.onlyGym;
         refresh();
       }),
@@ -274,7 +280,7 @@ function candidatesTab(): HTMLElement[] {
               'aria-pressed': String(filters.categories.has(k)),
               onclick: () => toggle(filters.categories, k),
             },
-            CATEGORIES[k],
+            t(CATEGORIES[k]),
           ),
         ),
       ),
@@ -284,21 +290,21 @@ function candidatesTab(): HTMLElement[] {
       ? h('ul', { class: 'list' }, ...sorted.slice(0, LIST_MAX).map((c) => h('li', {}, candidateRow(c))))
       : h('p', { class: 'soft' }, emptyText()),
     ...(sorted.length > LIST_MAX
-      ? [h('p', { class: 'soft small' }, `Se listan ${LIST_MAX} de ${sorted.length}. En el mapa están todos: acércate o filtra.`)]
+      ? [h('p', { class: 'soft small' }, t('Se listan {n} de {m}. En el mapa están todos: acércate o filtra.', { n: LIST_MAX, m: sorted.length }))]
       : []),
   ];
 }
 
 function emptyText(): string {
-  if (view.zoom < MIN_LOAD_ZOOM) return 'Acércate en el mapa para ver los candidatos de la zona.';
-  if (loader.pending) return 'Buscando candidatos en esta zona.';
-  return 'No hay candidatos aquí con estos filtros. Mueve el mapa o activa más tipos.';
+  if (view.zoom < MIN_LOAD_ZOOM) return t('Acércate en el mapa para ver los candidatos de la zona.');
+  if (loader.pending) return t('Buscando candidatos en esta zona.');
+  return t('No hay candidatos aquí con estos filtros. Mueve el mapa o activa más tipos.');
 }
 
 function cellStatus(l17: string): string {
-  if (store.isOccupied(l17)) return 'celda ocupada';
-  if (!store.reviewed.has(l14Of(l17))) return 'celda sin revisar';
-  return toNextGym(store.count(l14Of(l17))) === 1 ? 'daría gimnasio' : 'celda libre';
+  if (store.isOccupied(l17)) return t('celda ocupada');
+  if (!store.reviewed.has(l14Of(l17))) return t('celda sin revisar');
+  return toNextGym(store.count(l14Of(l17))) === 1 ? t('daría gimnasio') : t('celda libre');
 }
 
 function candidateRow(c: Candidate): HTMLElement {
@@ -308,7 +314,7 @@ function candidateRow(c: Candidate): HTMLElement {
     { type: 'button', onclick: () => open({ kind: 'candidate', id: c.id }) },
     h('span', { class: `dot ${c.verdict.level}` }),
     h('span', { class: 'name' }, c.title),
-    h('span', { class: 'meta' }, [c.verdict.label, cellStatus(c.l17), mark && MARKS[mark].toLowerCase()].filter(Boolean).join(', ')),
+    h('span', { class: 'meta' }, [t(c.verdict.label), cellStatus(c.l17), mark && t(MARKS[mark]).toLowerCase()].filter(Boolean).join(', ')),
   );
 }
 
@@ -322,9 +328,9 @@ function cellsTab(): HTMLElement[] {
         a.missing - b.missing ||
         b.freeWithCandidates - a.freeWithCandidates,
     );
-  if (!useful.length) return [h('p', { class: 'soft' }, 'Acércate en el mapa para ver las celdas de la zona.')];
+  if (!useful.length) return [h('p', { class: 'soft' }, t('Acércate en el mapa para ver las celdas de la zona.'))];
   return [
-    h('p', { class: 'soft small' }, 'Celdas L14 en pantalla, primero las que tienen más cerca un gimnasio.'),
+    h('p', { class: 'soft small' }, t('Celdas L14 en pantalla, primero las que tienen más cerca un gimnasio.')),
     h(
       'ul',
       { class: 'list' },
@@ -343,8 +349,8 @@ function cellsTab(): HTMLElement[] {
               },
             },
             h('span', { class: `dot ${gymReachable(s) ? 'media' : ''}` }),
-            h('span', { class: 'name' }, s.reviewed ? missingText(s.missing) : `Sin revisar, ${s.count} ocupadas anotadas`),
-            h('span', { class: 'meta' }, `${s.freeWithCandidates} huecos con candidatos buenos o posibles`),
+            h('span', { class: 'name' }, s.reviewed ? missingText(s.missing) : t('Sin revisar, {n} paradas anotadas', { n: s.count })),
+            h('span', { class: 'meta' }, t('{n} huecos con candidatos buenos o posibles', { n: s.freeWithCandidates })),
           ),
         );
       }),
@@ -353,37 +359,37 @@ function cellsTab(): HTMLElement[] {
 }
 
 const missingText = (n: number) =>
-  n === 0 ? 'Ya tiene los tres gimnasios posibles' : n === 1 ? 'Falta 1 para otro gimnasio' : `Faltan ${n} para otro gimnasio`;
+  n === 0 ? t('Ya tiene los tres gimnasios posibles') : n === 1 ? t('Falta 1 para otro gimnasio') : t('Faltan {n} para otro gimnasio', { n });
 
-const back = () => h('button', { type: 'button', class: 'back', onclick: () => open(undefined) }, '← Volver');
+const back = () => h('button', { type: 'button', class: 'back', onclick: () => open(undefined) }, t('← Volver'));
 
 /** Qué pasaría en Pokémon GO si aquí se aceptara un Wayspot. */
 function outcome(at: LatLng, l17: string): HTMLElement {
   const l14 = l14Of(l17);
   const n = store.count(l14);
   const near = store.nearest(at, occupies);
-  const nearText = near ? `La parada o gimnasio más cercano es «${near.poi.title}», a ${Math.round(near.meters)} m.` : '';
+  const nearText = near ? t('La parada o gimnasio más cercano es «{name}», a {m} m.', { name: near.poi.title, m: Math.round(near.meters) }) : '';
   if (store.isOccupied(l17)) {
     const spot =
       near && near.meters < POWERSPOT_MIN_M
-        ? `Tampoco parece apto para power spot, que necesita unos ${POWERSPOT_MIN_M} m de separación.`
-        : 'Podría salir como power spot, aunque eso lo decide el juego.';
-    return h('div', { class: 'fact' }, h('strong', {}, 'La celda L17 ya está ocupada'), h('p', {}, `No daría poképarada. ${spot} ${nearText}`));
+        ? t('Tampoco parece apto para nodo energético, que necesita unos {m} m de separación.', { m: POWERSPOT_MIN_M })
+        : t('Podría salir como nodo energético, aunque eso lo decide el juego.');
+    return h('div', { class: 'fact' }, h('strong', {}, t('La celda L17 ya está ocupada')), h('p', {}, `${t('No daría poképarada.')} ${spot} ${nearText}`));
   }
   if (!store.reviewed.has(l14)) {
     return h(
       'div',
       { class: 'fact' },
-      h('strong', {}, 'Celda sin revisar'),
-      h('p', {}, `No consta ninguna parada en esta celda L17, pero aún no has cargado los POIs de la zona. ${nearText}`),
+      h('strong', {}, t('Celda sin revisar')),
+      h('p', {}, `${t('No consta ninguna parada en esta celda L17, pero aún no has cargado los POIs de la zona.')} ${nearText}`),
     );
   }
   const gym = gymsFor(n + 1) > gymsFor(n);
   return h(
     'div',
     { class: gym ? 'fact gym' : 'fact good' },
-    h('strong', {}, gym ? 'Daría poképarada y un gimnasio nuevo' : 'Daría una poképarada'),
-    h('p', {}, `La celda L14 pasaría de ${n} a ${n + 1}. ${gym ? '' : missingText(toNextGym(n + 1)) + '.'} ${nearText}`),
+    h('strong', {}, gym ? t('Daría poképarada y un gimnasio nuevo') : t('Daría una poképarada')),
+    h('p', {}, `${t('La celda L14 pasaría de {n} a {m}.', { n, m: n + 1 })} ${gym ? '' : missingText(toNextGym(n + 1)) + '.'} ${nearText}`),
   );
 }
 
@@ -392,7 +398,7 @@ function goActions(p: LatLng): HTMLElement {
   return h(
     'div',
     { class: 'actions' },
-    Object.assign(link(`https://www.google.com/maps/dir/?api=1&destination=${q}`, 'Cómo llegar'), { className: 'main' }),
+    Object.assign(link(`https://www.google.com/maps/dir/?api=1&destination=${q}`, t('Cómo llegar')), { className: 'main' }),
     link(`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${q}`, 'Street View'),
     link(`https://www.google.com/maps/search/?api=1&query=${q}`, 'Google Maps'),
     link(`https://wayfarer.scopely.com/mapview?lat=${p.lat.toFixed(6)}&lng=${p.lng.toFixed(6)}&z=17`, 'Wayfarer'),
@@ -405,10 +411,10 @@ function candidateDetail(c: Candidate): HTMLElement[] {
   return [
     back(),
     h('h2', {}, c.title),
-    h('p', { class: 'soft' }, h('span', { class: `dot ${c.verdict.level}` }), ` ${c.verdict.label}, ${LEVELS[c.verdict.level].one}`),
-    h('p', {}, c.verdict.why),
+    h('p', { class: 'soft' }, h('span', { class: `dot ${c.verdict.level}` }), ` ${t(c.verdict.label)}, ${t(LEVELS[c.verdict.level].one)}`),
+    h('p', {}, t(c.verdict.why)),
     ...(duplicate && duplicate.meters < 20
-      ? [h('div', { class: 'fact' }, h('strong', {}, 'Puede ser un duplicado'), h('p', {}, `«${duplicate.poi.title}» está a ${Math.round(duplicate.meters)} m.`))]
+      ? [h('div', { class: 'fact' }, h('strong', {}, t('Puede ser un duplicado')), h('p', {}, t('«{name}» está a {m} m.', { name: duplicate.poi.title, m: Math.round(duplicate.meters) })))]
       : []),
     outcome(c, c.l17),
     goActions(c),
@@ -419,18 +425,18 @@ function candidateDetail(c: Candidate): HTMLElement[] {
         h(
           'button',
           { type: 'button', id: `mark-${m}`, 'aria-pressed': String(mark === m), onclick: () => store.setMark(c.id, mark === m ? undefined : m) },
-          MARKS[m],
+          t(MARKS[m]),
         ),
       ),
     ),
     h(
       'details',
       { id: 'tags' },
-      h('summary', {}, 'Datos de OpenStreetMap'),
+      h('summary', {}, t('Datos de OpenStreetMap')),
       h('dl', {}, ...Object.entries(c.tags).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
-      link(`https://www.openstreetmap.org/${c.id}`, 'Ver en OpenStreetMap'),
+      link(`https://www.openstreetmap.org/${c.id}`, t('Ver en OpenStreetMap')),
     ),
-    h('button', { type: 'button', class: 'back', onclick: () => open({ kind: 'cell', l17: c.l17, at: c }, false) }, 'Ver su celda →'),
+    h('button', { type: 'button', class: 'back', onclick: () => open({ kind: 'cell', l17: c.l17, at: c }, false) }, t('Ver su celda →')),
   ];
 }
 
@@ -438,12 +444,12 @@ function poiDetail(p: Poi): HTMLElement[] {
   return [
     back(),
     h('h2', {}, p.title),
-    h('p', { class: 'soft' }, POI_TYPES[p.type]),
+    h('p', { class: 'soft' }, t(POI_TYPES[p.type])),
     goActions(p),
     h(
       'div',
       { class: 'actions' },
-      h('button', { type: 'button', onclick: () => open({ kind: 'cell', l17: l17Of(p), at: p }, false) }, 'Ver su celda'),
+      h('button', { type: 'button', onclick: () => open({ kind: 'cell', l17: l17Of(p), at: p }, false) }, t('Ver su celda')),
       h(
         'button',
         {
@@ -453,7 +459,7 @@ function poiDetail(p: Poi): HTMLElement[] {
             open(undefined);
           },
         },
-        'Quitar de mis POIs',
+        t('Quitar de mis POIs'),
       ),
     ),
   ];
@@ -467,25 +473,25 @@ function cellDetail(l17: string, at: LatLng): HTMLElement[] {
   const pois = store.poisIn(l17);
   const byHand = store.occupied.has(l17);
   const locked = pois.some(occupies);
-  const name = h('input', { id: 'poi-name', class: 'field', placeholder: 'Nombre del POI', 'aria-label': 'Nombre del POI' }) as HTMLInputElement;
+  const name = h('input', { id: 'poi-name', class: 'field', placeholder: t('Nombre del POI'), 'aria-label': t('Nombre del POI') }) as HTMLInputElement;
   const add = (type: PoiType) => {
-    store.addPois([{ id: `manual-${Date.now()}`, title: name.value.trim() || POI_TYPES[type], lat: at.lat, lng: at.lng, type }]);
-    flash('POI añadido.');
+    store.addPois([{ id: `manual-${Date.now()}`, title: name.value.trim() || t(POI_TYPES[type]), lat: at.lat, lng: at.lng, type }]);
+    flash(t('POI añadido.'));
   };
   return [
     back(),
-    h('h2', {}, `Celda L14 con ${n} ocupadas`),
-    h('p', {}, reviewed ? missingText(toNextGym(n)) + '.' : 'Aún sin revisar: puede haber paradas que no estén anotadas aquí.'),
+    h('h2', {}, n === 1 ? t('Celda L14 con 1 parada o gimnasio') : t('Celda L14 con {n} paradas y gimnasios', { n })),
+    h('p', {}, reviewed ? missingText(toNextGym(n)) + '.' : t('Aún sin revisar: puede haber paradas que no estén anotadas aquí.')),
     h(
       'div',
       { class: 'actions' },
       h(
         'button',
         { type: 'button', id: 'review', 'aria-pressed': String(reviewed), onclick: () => store.toggleReviewed(l14) },
-        reviewed ? 'Revisada' : 'Marcar L14 como revisada',
+        reviewed ? t('Revisada') : t('Marcar L14 como revisada'),
       ),
     ),
-    h('h3', {}, 'Celda L17 seleccionada'),
+    h('h3', {}, t('Celda L17 seleccionada')),
     outcome(at, l17),
     ...(locked
       ? []
@@ -493,22 +499,22 @@ function cellDetail(l17: string, at: LatLng): HTMLElement[] {
           h(
             'div',
             { class: 'actions' },
-            h('button', { type: 'button', id: 'occupy', 'aria-pressed': String(byHand), onclick: () => store.toggleOccupied(l17) }, byHand ? 'Marcada como ocupada' : 'Marcar como ocupada'),
+            h('button', { type: 'button', id: 'occupy', 'aria-pressed': String(byHand), onclick: () => store.toggleOccupied(l17) }, byHand ? t('Marcada como ocupada') : t('Marcar como ocupada')),
           ),
         ]),
     ...(pois.length ? [h('ul', { class: 'list' }, ...pois.map((p) => h('li', {}, poiRow(p))))] : []),
     ...(here.length
-      ? [h('h3', {}, 'Candidatos en esta celda'), h('ul', { class: 'list' }, ...here.slice(0, 40).map((c) => h('li', {}, candidateRow(c))))]
+      ? [h('h3', {}, t('Candidatos en esta celda')), h('ul', { class: 'list' }, ...here.slice(0, 40).map((c) => h('li', {}, candidateRow(c))))]
       : []),
     h(
       'details',
       { id: 'add-poi' },
-      h('summary', {}, 'Añadir un POI existente en este punto'),
+      h('summary', {}, t('Añadir un POI existente en este punto')),
       name,
       h(
         'div',
         { class: 'actions' },
-        ...(Object.keys(POI_TYPES) as PoiType[]).map((t) => h('button', { type: 'button', onclick: () => add(t) }, POI_TYPES[t])),
+        ...(Object.keys(POI_TYPES) as PoiType[]).map((k) => h('button', { type: 'button', onclick: () => add(k) }, t(POI_TYPES[k]))),
       ),
     ),
     goActions(at),
@@ -522,44 +528,44 @@ const poiRow = (p: Poi) =>
     { type: 'button', onclick: () => open({ kind: 'poi', id: p.id }) },
     h('span', {}, '◆'),
     h('span', { class: 'name' }, p.title),
-    h('span', { class: 'meta' }, POI_TYPES[p.type]),
+    h('span', { class: 'meta' }, t(POI_TYPES[p.type])),
   );
 
 function dataTab(): HTMLElement[] {
   const file = h('input', { type: 'file', accept: '.json,.geojson,.csv,.txt', hidden: true, onchange: () => void importFile(file.files?.[0]) }) as HTMLInputElement;
   return [
-    h('h2', {}, `${store.pois.size} POIs guardados`),
-    h('p', { class: 'soft' }, `${store.occupied.size} celdas marcadas a mano y ${store.reviewed.size} celdas L14 revisadas. Todo se guarda solo en este navegador.`),
-    h('h3', {}, 'Traerlos de Wayfarer'),
+    h('h2', {}, t('{n} POIs guardados', { n: store.pois.size })),
+    h('p', { class: 'soft' }, t('{n} celdas marcadas a mano y {m} celdas L14 revisadas. Todo se guarda solo en este navegador.', { n: store.occupied.size, m: store.reviewed.size })),
+    h('h3', {}, t('Traerlos de Wayfarer')),
     h(
       'ol',
       {},
-      h('li', {}, 'Instala la extensión ', link('https://www.tampermonkey.net/', 'Tampermonkey'), '. En móvil funciona con Firefox para Android.'),
-      h('li', {}, 'Instala el ', link(new URL('wayfarer.user.js', location.href.split('#')[0]).href, 'script de captura'), '.'),
-      h('li', {}, 'Abre el ', link(wayfarerHere(), 'mapa de Wayfarer aquí'), ' con tu sesión y recorre la zona de cerca.'),
-      h('li', {}, 'Pulsa el botón amarillo que aparece abajo.'),
+      h('li', {}, t('Instala la extensión '), link('https://www.tampermonkey.net/', 'Tampermonkey'), t('. En móvil funciona con Firefox para Android.')),
+      h('li', {}, t('Instala el '), link(new URL('wayfarer.user.js', location.href.split('#')[0]).href, t('script de captura')), '.'),
+      h('li', {}, t('Abre el '), link(wayfarerHere(), t('mapa de Wayfarer aquí')), t(' con tu sesión y recorre la zona de cerca.')),
+      h('li', {}, t('Pulsa el botón amarillo que aparece abajo.')),
     ),
     h(
       'p',
       { class: 'soft small' },
-      'El script lee lo que Wayfarer ya te muestra y no toca tus cookies. Aun así, las condiciones de Scopely prohíben extraer su contenido y podrían sancionar tu cuenta.',
+      t('El script lee lo que Wayfarer ya te muestra y no toca tus cookies. Aun así, las condiciones de Scopely prohíben extraer su contenido y podrían sancionar tu cuenta.'),
     ),
-    h('h3', {}, 'Copia y traspaso'),
-    h('p', { class: 'soft' }, 'Exporta en el ordenador e importa en el móvil para llevarte los datos a la calle. También admite GeoJSON y CSV con columnas lat y lng.'),
+    h('h3', {}, t('Copia y traspaso')),
+    h('p', { class: 'soft' }, t('Exporta en el ordenador e importa en el móvil para llevarte los datos a la calle. También admite GeoJSON y CSV con columnas lat y lng.')),
     h(
       'div',
       { class: 'actions' },
-      h('button', { type: 'button', onclick: () => file.click() }, 'Importar archivo'),
-      h('button', { type: 'button', onclick: () => void exportFile() }, 'Exportar mis datos'),
+      h('button', { type: 'button', onclick: () => file.click() }, t('Importar archivo')),
+      h('button', { type: 'button', onclick: () => void exportFile() }, t('Exportar mis datos')),
       h(
         'button',
         {
           type: 'button',
           onclick: () => {
-            if (confirm('¿Borrar todos tus POIs, celdas y marcas de este navegador?')) store.clear();
+            if (confirm(t('¿Borrar todos tus POIs, celdas y marcas de este navegador?'))) store.clear();
           },
         },
-        'Borrar todo',
+        t('Borrar todo'),
       ),
     ),
     file,
@@ -575,9 +581,9 @@ async function importFile(file: File | undefined): Promise<void> {
   if (!file) return;
   const data = parseFile(await file.text());
   const n = data.pois.length + data.occupied.length + data.reviewed.length + Object.keys(data.marks).length;
-  if (!n) return flash('No he encontrado POIs en ese archivo. Necesita coordenadas lat y lng.');
+  if (!n) return flash(t('No he encontrado POIs en ese archivo. Necesita coordenadas lat y lng.'));
   store.import(data);
-  flash(`Importados ${data.pois.length} POIs.`);
+  flash(t('Importados {n} POIs.', { n: data.pois.length }));
 }
 
 async function exportFile(): Promise<void> {
@@ -593,11 +599,101 @@ async function exportFile(): Promise<void> {
 
 // ---------- Controles fijos ----------
 
-$('basemap').addEventListener('click', (e) => {
-  const on = view.toggleSatellite();
-  (e.currentTarget as HTMLElement).setAttribute('aria-pressed', String(on));
-  if (on) flash('La imagen aérea es del IGN y solo cubre España.');
+const settingsPanel = $('settings');
+const openSettings = $('open-settings');
+
+function applyTheme(): void {
+  document.documentElement.dataset.theme = isDark(settings.theme) ? 'dark' : 'light';
+}
+
+function change(next: Partial<typeof settings>): void {
+  Object.assign(settings, next);
+  saveSettings(settings);
+  // Los textos se crean ya traducidos en muchos sitios: recargar es lo más seguro y conserva la vista.
+  if (next.lang) {
+    location.reload();
+    return;
+  }
+  applyTheme();
+  if (next.basemap || (next.theme && settings.basemap === 'auto')) view.setBasemap(settings);
+  renderSettings();
+}
+
+function choices<K extends string>(id: string, names: Record<K, string>, current: K, pick: (k: K) => void): HTMLElement {
+  return h(
+    'div',
+    { class: 'chips' },
+    ...(Object.keys(names) as K[]).map((k) =>
+      h('button', { type: 'button', id: `${id}-${k}`, class: 'chip', 'aria-pressed': String(k === current), onclick: () => pick(k) }, names[k]),
+    ),
+  );
+}
+
+const translated = <K extends string>(names: Record<K, string>) =>
+  Object.fromEntries(Object.entries<string>(names).map(([k, v]) => [k, t(v)])) as Record<K, string>;
+
+let askingKey = false;
+function renderSettings(): void {
+  const focused = document.activeElement?.id;
+  const key = h('input', { id: 'carto-key', class: 'field', autocomplete: 'off', placeholder: t('Clave de CARTO'), 'aria-label': t('Clave de CARTO'), value: settings.cartoKey }) as HTMLInputElement;
+  const pickMap = (k: BasemapId) => {
+    askingKey = k === 'voyager';
+    if (k === 'voyager' && !settings.cartoKey) return renderSettings();
+    if (k === 'satellite') flash(t('La imagen aérea es del IGN y solo cubre España.'));
+    change({ basemap: k });
+  };
+  settingsPanel.replaceChildren(
+    h('h3', {}, t('Mapa')),
+    choices<BasemapId>('map', translated(BASEMAPS), settings.basemap, pickMap),
+    ...(askingKey
+      ? [
+          h('p', { class: 'small' }, t('Voyager es de CARTO y necesita una clave gratuita. Pídela en'), ' ', link('https://carto.com/basemaps/apikey', 'carto.com'), t(' y pégala aquí. Se guarda solo en este navegador.')),
+          key,
+          h('div', { class: 'actions' }, h('button', { type: 'button', id: 'save-key', onclick: () => {
+            const cartoKey = key.value.trim();
+            if (cartoKey) change({ cartoKey, basemap: 'voyager' });
+          } }, t('Usar Voyager'))),
+        ]
+      : []),
+    h('h3', {}, t('Modo')),
+    choices<Theme>('theme', translated(THEMES), settings.theme, (theme) => change({ theme })),
+    h('h3', {}, t('Idioma')),
+    choices<Lang>('lang', LANGS, settings.lang, (lang) => change({ lang })),
+  );
+  if (focused) document.getElementById(focused)?.focus();
+}
+
+function showSettings(on: boolean): void {
+  if (on) renderSettings();
+  settingsPanel.hidden = !on;
+  openSettings.setAttribute('aria-expanded', String(on));
+}
+openSettings.addEventListener('click', () => showSettings(settingsPanel.hidden !== false));
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !settingsPanel.hidden) {
+    showSettings(false);
+    openSettings.focus();
+  }
 });
+$('map').addEventListener('pointerdown', () => showSettings(false));
+
+onSystemTheme(() => {
+  if (settings.theme === 'auto') change({ theme: 'auto' });
+});
+
+/** Los textos fijos de index.html están en español y se sustituyen al arrancar. */
+function translatePage(): void {
+  document.documentElement.lang = getLang();
+  openSettings.textContent = t('Capas');
+  $('marking').textContent = t('Marcar');
+  $('handle').setAttribute('aria-label', t('Ampliar o reducir el panel'));
+  $('map').setAttribute('aria-label', t('Mapa'));
+  const input = $('search').querySelector('input')!;
+  input.placeholder = t('Buscar ciudad o dirección');
+  input.setAttribute('aria-label', input.placeholder);
+  $('search').querySelector('button')!.textContent = t('Buscar');
+}
+translatePage();
 
 $('marking').addEventListener('click', (e) => {
   marking = !marking;
@@ -612,13 +708,13 @@ $('search').addEventListener('submit', async (e) => {
   if (!q) return;
   try {
     // Solo al enviar: las normas de Nominatim no permiten buscar mientras se escribe.
-    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=es&q=${encodeURIComponent(q)}`;
+    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=${getLang()}&q=${encodeURIComponent(q)}`;
     const [hit] = (await (await fetch(url)).json()) as { lat: string; lon: string }[];
-    if (!hit) return flash('No encuentro ese lugar.');
+    if (!hit) return flash(t('No encuentro ese lugar.'));
     (document.activeElement as HTMLElement | null)?.blur();
     view.map.jumpTo({ center: [Number(hit.lon), Number(hit.lat)], zoom: 15 });
   } catch {
-    flash('El buscador no responde. Prueba otra vez en un momento.');
+    flash(t('El buscador no responde. Prueba otra vez en un momento.'));
   }
 });
 
@@ -650,7 +746,7 @@ listenForCapture(({ pois, views }) => {
   const added = store.addPois(pois, reviewedCells(views));
   tab = 'datos';
   open(undefined);
-  flash(`Recibidos ${pois.length} POIs de Wayfarer, ${added} nuevos.`);
+  flash(t('Recibidos {n} POIs de Wayfarer, {m} nuevos.', { n: pois.length, m: added }));
   if (pois[0]) view.map.jumpTo({ center: pois[0], zoom: 15 });
 });
 

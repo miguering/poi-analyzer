@@ -1,4 +1,5 @@
 import { classify, titleOf, type Category, type Level, type Tags, type Verdict } from './classify';
+import { t } from './i18n';
 import type { OsmPlace } from './overpass';
 import { gymsFor, toNextGym } from './rules';
 import type { LatLng } from './s2';
@@ -45,7 +46,7 @@ export function matches(c: Candidate, f: Filters, store: Store): boolean {
   if (f.categories.size && !f.categories.has(c.verdict.category)) return false;
   if ((f.onlyFree || f.onlyGym) && store.isOccupied(c.l17)) return false;
   if (f.onlyGym && toNextGym(store.count(c.l14)) !== 1) return false;
-  return !f.text || `${c.title} ${c.verdict.label}`.toLowerCase().includes(f.text.toLowerCase());
+  return !f.text || `${c.title} ${t(c.verdict.label)}`.toLowerCase().includes(f.text.toLowerCase());
 }
 
 /** Primero lo más aceptable; a igualdad, lo que abre celda y acerca un gimnasio. */

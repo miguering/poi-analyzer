@@ -1,0 +1,45 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { CATEGORIES, classify, LEVELS, RULES } from '../src/classify';
+import { en } from '../src/en';
+import { detectLang, setLang, t } from '../src/i18n';
+import { MARKS, POI_TYPES } from '../src/store';
+
+const sources = import.meta.glob('../src/*.ts', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+const holes = (s: string) => (s.match(/\{\w+\}/g) ?? []).sort();
+
+afterEach(() => setLang('es'));
+
+describe('traducciones', () => {
+  it('no falta ninguna de las que usa la interfaz', () => {
+    const used = Object.entries(sources)
+      .filter(([file]) => !/\/(i18n|en)\.ts$/.test(file))
+      .flatMap(([, code]) => [...code.matchAll(/\bt\('((?:[^'\\]|\\.)+)'/g)].map((m) => m[1]));
+    expect(used.length).toBeGreaterThan(60);
+    expect(used.filter((k) => !(k in en))).toEqual([]);
+  });
+
+  it('no falta ninguna de las tablas ni de la clasificación', () => {
+    const texts = [
+      ...RULES.flatMap((r) => [r[3], r[5]]),
+      ...Object.values(CATEGORIES),
+      ...Object.values(LEVELS).flatMap((l) => [l.name, l.one, l.hint]),
+      ...Object.values(MARKS),
+      ...Object.values(POI_TYPES),
+      ...[{ leisure: 'park', access: 'private' }, { amenity: 'bench', inscription: 'x' }, { shop: 'art', brand: 'x' }, {}].map(
+        (tags) => classify(tags as unknown as Record<string, string>).why,
+      ),
+    ];
+    expect(texts.filter((k) => !(k in en))).toEqual([]);
+  });
+
+  it('conservan los huecos', () => {
+    expect(Object.entries(en).filter(([k, v]) => holes(k).join() !== holes(v).join())).toEqual([]);
+  });
+
+  it('rellena huecos en ambos idiomas y elige según el navegador', () => {
+    expect(t('Faltan {n} para otro gimnasio', { n: 2 })).toBe('Faltan 2 para otro gimnasio');
+    setLang('en');
+    expect(t('Faltan {n} para otro gimnasio', { n: 2 })).toBe('2 more for another gym');
+    expect([detectLang(['es-ES']), detectLang(['en-GB', 'es']), detectLang([])]).toEqual(['es', 'en', 'en']);
+  });
+});

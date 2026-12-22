@@ -30,13 +30,26 @@ describe('reglas', () => {
 });
 
 describe('almacén', () => {
-  it('cuenta celdas L17, no POIs, e ignora power spots y wayspots', () => {
+  it('cuenta cada parada y gimnasio, e ignora nodos energéticos y wayspots', () => {
     const s = new Store(memory());
-    s.addPois([poi(0), poi(0, 'gym'), poi(1), poi(2, 'powerspot'), poi(3, 'wayspot')]);
+    s.addPois([poi(0), poi(1), poi(2, 'powerspot'), poi(3, 'wayspot')]);
+    expect(s.count(L14)).toBe(2);
+    expect(s.isOccupied(l17Of(inCell(2)))).toBe(false);
+  });
+
+  it('dos POIs distintos en la misma celda L17 cuentan como dos', () => {
+    const s = new Store(memory());
+    s.addPois([...Array.from({ length: 13 }, (_, n) => poi(n)), poi(20, 'stop', 'a'), poi(20, 'gym', 'b')]);
+    expect(s.count(L14)).toBe(15);
+  });
+
+  it('una celda marcada a mano no suma si ya hay un POI que la explica', () => {
+    const s = new Store(memory());
     s.toggleOccupied(l17Of(inCell(1)));
     s.toggleOccupied(l17Of(inCell(9)));
-    expect(s.count(L14)).toBe(3);
-    expect(s.isOccupied(l17Of(inCell(2)))).toBe(false);
+    expect(s.count(L14)).toBe(2);
+    s.addPois([poi(1)]);
+    expect(s.count(L14)).toBe(2);
   });
 
   it('recupera lo guardado y reimporta su propia copia', () => {
