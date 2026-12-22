@@ -1,6 +1,6 @@
 import { upgradeHash } from './legacy';
 import './style.css';
-import { gymReachable, matches, score, summarize, toCandidate, type Candidate, type CellSummary, type Filters } from './analysis';
+import { gymReachable, matches, SCHOOL_WHY, score, summarize, toCandidate, type Candidate, type CellSummary, type Filters } from './analysis';
 import { listenForCapture } from './bridge';
 import { getLang, LANGS, setLang, t, type Lang } from './i18n';
 import { BASEMAPS, isDark, loadSettings, onSystemTheme, saveSettings, THEMES, type BasemapId, type Theme } from './settings';
@@ -13,6 +13,7 @@ import { PlaceLoader, type LoaderState } from './overpass';
 import { decodeRoute, type Stop } from './route';
 import { createRouteView } from './routeView';
 import { gymsFor, POWERSPOT_MIN_M, toNextGym } from './rules';
+import { SchoolIndex } from './schools';
 import { cellCenter, cellKey, cellToken, cover, parseKey, type LatLng } from './s2';
 import { isManual, KEY as DATA_KEY, l14Of, l17Of, MARKS, occupies, POI_TYPES, Store, type Mark, type Poi, type PoiType } from './store';
 
@@ -35,6 +36,7 @@ applyTheme();
 const incoming = new URLSearchParams(location.hash.slice(1)).get('route');
 
 const candidates = new Map<string, Candidate>();
+const schools = new SchoolIndex();
 const filters: Filters = {
   levels: new Set<Level>(['high', 'medium', 'low']),
   categories: new Set<Category>(),
@@ -59,8 +61,12 @@ const view = new MapView(settings, startView(store.pois.values()), onMove, onHit
   change({ basemap: 'auto' });
 });
 const places = new PlaceLoader(
-  (list) => {
-    for (const p of list) candidates.set(p.id, toCandidate(p));
+  ({ places: list, schools: grounds }) => {
+    // A place loaded with one tile may be in a school that only arrives with the next one.
+    if (schools.add(grounds)) {
+      for (const c of candidates.values()) if (c.school === undefined && schools.at(c)) candidates.set(c.id, toCandidate(c, schools));
+    }
+    for (const p of list) candidates.set(p.id, toCandidate(p, schools));
     refresh();
   },
   (s) => {
@@ -76,7 +82,7 @@ const routeView = createRouteView({
   flash,
   render: () => render(),
   saveFile,
-  outcome: (at) => outcome(at, l17Of(at)),
+  outcome: (at) => h('div', {}, ...schoolWarning(at), outcome(at, l17Of(at))),
 });
 
 function onMove(): void {
@@ -396,6 +402,12 @@ const missingText = (n: number) =>
 
 const back = () => h('button', { type: 'button', class: 'back', onclick: () => open(undefined) }, t('← Back'));
 
+function schoolWarning(at: LatLng): HTMLElement[] {
+  const school = schools.at(at);
+  if (!school) return [];
+  return [h('div', { class: 'fact' }, h('strong', {}, school.name || t('School')), h('p', {}, t(SCHOOL_WHY)))];
+}
+
 /** What would happen in Pokémon GO if a Wayspot were accepted here. */
 function outcome(at: LatLng, l17: string): HTMLElement {
   const l14 = l14Of(l17);
@@ -446,6 +458,7 @@ function candidateDetail(c: Candidate): HTMLElement[] {
     h('h2', {}, c.title),
     h('p', { class: 'soft' }, h('span', { class: `dot ${c.verdict.level}` }), ` ${t(c.verdict.label)}, ${t(LEVELS[c.verdict.level].one)}`),
     h('p', {}, t(c.verdict.why)),
+    ...(c.school && c.verdict.why === SCHOOL_WHY ? [h('p', { class: 'soft small' }, t('School: {name}', { name: c.school }))] : []),
     ...(duplicate && duplicate.meters < 20
       ? [h('div', { class: 'fact' }, h('strong', {}, t('Possible duplicate')), h('p', {}, t('“{name}” is {m} m away.', { name: duplicate.poi.title, m: Math.round(duplicate.meters) })))]
       : []),
@@ -542,6 +555,7 @@ function cellDetail(l17: string, at: LatLng): HTMLElement[] {
     ),
     ...(n ? [countedList(l14)] : []),
     h('h3', {}, t('Selected L17 cell')),
+    ...schoolWarning(at),
     outcome(at, l17),
     ...(locked
       ? []

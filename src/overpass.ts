@@ -1,16 +1,21 @@
 import type { Tags } from './classify';
 import type { Bounds, LatLng } from './s2';
 import { cacheGet, cacheSet } from './cache';
+import { parseSchools, SCHOOLS_QUERY, type RawArea, type School } from './schools';
 
 export interface OsmPlace extends LatLng {
   id: string;
   tags: Tags;
 }
+export interface Area {
+  places: OsmPlace[];
+  schools: School[];
+}
 
 /** Fixed tiles make each area be requested once and reused. */
 const TILE_ZOOM = 14;
 const TTL = 14 * 24 * 3600 * 1000;
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2';
 /**
  * The main server (overpass-api.de) asks websites and apps not to use it, so
  * open instances are used. Dresel splits the world by continent and returns
@@ -108,7 +113,7 @@ function query(t: Tile): string {
   return (
     `[out:json][timeout:60][bbox:${b.south},${b.west},${b.north},${b.east}];(` +
     parts.map((p) => `nwr${p};`).join('') +
-    ');out center tags qt;'
+    `);out center tags qt;${SCHOOLS_QUERY}`
   );
 }
 
@@ -134,7 +139,7 @@ export function parseElements(elements: RawElement[]): OsmPlace[] {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function ask(endpoint: string, t: Tile): Promise<OsmPlace[]> {
+async function ask(endpoint: string, t: Tile): Promise<Area> {
   const res = await fetch(endpoint, {
     method: 'POST',
     body: new URLSearchParams({ data: query(t) }),
@@ -142,12 +147,13 @@ async function ask(endpoint: string, t: Tile): Promise<OsmPlace[]> {
   });
   if (!res.ok) throw new Error(`Overpass answered ${res.status}`);
   // Some failures arrive as 200: as HTML (json() throws) or as partial data with a remark.
-  const json = (await res.json()) as { elements: RawElement[]; remark?: string };
+  const json = (await res.json()) as { elements: (RawElement & RawArea)[]; remark?: string };
   if (json.remark && /error|timed out/i.test(json.remark)) throw new Error(json.remark);
-  return parseElements(json.elements);
+  const places = parseElements(json.elements);
+  return { places, schools: parseSchools(json.elements, places) };
 }
 
-export async function download(t: Tile): Promise<OsmPlace[]> {
+export async function download(t: Tile): Promise<Area> {
   const b = tileBounds(t);
   const endpoints = endpointsFor({ lat: (b.south + b.north) / 2, lng: (b.west + b.east) / 2 });
   let error: unknown;
@@ -155,15 +161,15 @@ export async function download(t: Tile): Promise<OsmPlace[]> {
     const failed = new Set<string>();
     for (const endpoint of endpoints) {
       try {
-        const places = await ask(endpoint, t);
-        if (places.length) return places;
+        const area = await ask(endpoint, t);
+        if (area.places.length) return area;
       } catch (e) {
         error = e;
         failed.add(endpoint);
       }
     }
     // An empty result is only trusted if the most likely region or the worldwide instance confirms it.
-    if (!failed.has(endpoints[0]) || !failed.has(GLOBAL)) return [];
+    if (!failed.has(endpoints[0]) || !failed.has(GLOBAL)) return { places: [], schools: [] };
     await sleep(2500);
   }
   throw error;
@@ -181,7 +187,7 @@ export class PlaceLoader {
   private queue: Tile[] = [];
 
   constructor(
-    private readonly onPlaces: (places: OsmPlace[]) => void,
+    private readonly onArea: (area: Area) => void,
     private readonly onState: (s: LoaderState) => void,
   ) {}
 
@@ -208,13 +214,13 @@ export class PlaceLoader {
     const k = tileKey(t);
     this.running.add(k);
     try {
-      const cached = await cacheGet<OsmPlace[]>(k, TTL);
-      const places = cached ?? (await download(t));
-      if (!cached) void cacheSet(k, places);
+      const cached = await cacheGet<Area>(k, TTL);
+      const area = cached ?? (await download(t));
+      if (!cached) void cacheSet(k, area);
       this.done.add(k);
-      this.onPlaces(places);
+      this.onArea(area);
     } catch (e) {
-      console.warn('No se pudo cargar la zona', k, e);
+      console.warn('Could not load the area', k, e);
       this.failed.add(k);
     } finally {
       this.running.delete(k);

@@ -138,6 +138,9 @@ export const es: Record<string, string> = {
   'Wayfarer data: {game}': 'Dato de Wayfarer: {game}',
 
   Unnamed: 'Sin nombre',
+  'School: {name}': 'Centro: {name}',
+  'It is on school grounds. Wayfarer rejects everything inside, even sports courts that open to the public.':
+    'Está en el recinto de un centro escolar. Wayfarer rechaza todo lo que hay dentro, incluso las pistas que se abren al público.',
 
   // Settings
   Automatic: 'Automático',

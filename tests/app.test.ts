@@ -225,7 +225,7 @@ describe('Overpass', () => {
 
     it('moves on if one answers HTML with status 200', async () => {
       serve((u) => new Response(u.includes('private.coffee') ? data : '<html>error</html>'));
-      expect(await download(tile)).toHaveLength(1);
+      expect((await download(tile)).places).toHaveLength(1);
     });
     it('does not treat an area as empty when nobody reliable has answered', async () => {
       vi.useFakeTimers();

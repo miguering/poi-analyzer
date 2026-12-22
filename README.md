@@ -5,6 +5,7 @@ Web map to find Wayspot candidates and see in which cells PokéStops and gyms fi
 - Draws the level 14 and 17 S2 cells. Those missing three or fewer POIs for another gym stand out in amber, and in red if only one is missing.
 - Looks for candidates in OpenStreetMap only in the visible area, and keeps them in the browser for 14 days.
 - Sorts them into good, possible, doubtful and not eligible, with the reason. Doubtful ones are not hidden.
+- Moves to not eligible whatever is on the grounds of a school for minors, using the school areas in OpenStreetMap. Schools mapped only as a point have no area, so what surrounds them has to be checked by eye.
 - Crosses the candidates with the existing POIs and tells how many are missing for the next gym (2, 6 and 20 stops and gyms per L14 cell).
 
 ## Development

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { SCHOOL_WHY } from '../src/analysis';
 import { CATEGORIES, classify, LEVELS, RULES } from '../src/classify';
 import { es } from '../src/es';
 import { detectLang, setLang, t } from '../src/i18n';
@@ -20,6 +21,7 @@ describe('translations', () => {
 
   it('none of the tables or the classification is missing', () => {
     const texts = [
+      SCHOOL_WHY,
       ...RULES.flatMap((r) => [r[3], r[5]]),
       ...Object.values(CATEGORIES),
       ...Object.values(LEVELS).flatMap((l) => [l.name, l.one, l.hint]),

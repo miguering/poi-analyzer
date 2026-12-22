@@ -3,6 +3,7 @@ import { t } from './i18n';
 import type { OsmPlace } from './overpass';
 import { gymsFor, toNextGym } from './rules';
 import type { LatLng } from './s2';
+import type { SchoolIndex } from './schools';
 import { l14Of, l17Of, type Store } from './store';
 
 export interface Candidate extends LatLng {
@@ -12,6 +13,8 @@ export interface Candidate extends LatLng {
   verdict: Verdict;
   l17: string;
   l14: string;
+  /** School whose grounds it is in; its name may be empty. */
+  school?: string;
 }
 
 export interface Filters {
@@ -23,10 +26,14 @@ export interface Filters {
   text: string;
 }
 
-export function toCandidate(p: OsmPlace): Candidate {
-  const verdict = classify(p.tags);
+export const SCHOOL_WHY = 'It is on school grounds. Wayfarer rejects everything inside, even sports courts that open to the public.';
+
+export function toCandidate(p: OsmPlace, schools?: SchoolIndex): Candidate {
+  let verdict = classify(p.tags);
+  const school = schools?.at(p);
+  if (school && verdict.level !== 'no') verdict = { ...verdict, level: 'no', why: SCHOOL_WHY };
   const l17 = l17Of(p);
-  return { ...p, verdict, title: titleOf(p.tags, verdict), l17, l14: l14Of(l17) };
+  return { ...p, verdict, title: titleOf(p.tags, verdict), l17, l14: l14Of(l17), ...(school ? { school: school.name } : {}) };
 }
 
 const LEVEL_SCORE: Record<Level, number> = { high: 30, medium: 20, low: 10, no: 0 };
