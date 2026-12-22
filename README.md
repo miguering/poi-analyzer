@@ -39,7 +39,7 @@ Cells can also be marked by hand, and JSON, GeoJSON and CSV files can be importe
 
 Candidates marked as favourites form a route that can be sorted, opened in Google Maps, sent to a phone by link or QR code and exported as KML for My Maps. The link carries the route after the hash, which never reaches a server.
 
-A draft can be saved in Wayfarer from each place. The app asks the same script, which makes two requests to Wayfarer with the user's session: create and save. It takes one click per draft and never submits the nomination. The script reads the `XSRF-TOKEN` cookie and only returns it to Wayfarer. If Wayfarer asks for a captcha, it stops. The Scopely terms forbid automating its site and the account could be suspended. The drafts interface is not public and may change without notice.
+A draft can be saved in Wayfarer from each place. The app asks the same script, which makes two requests to Wayfarer with the user's session: create and save. It takes one click per draft and never submits the nomination. The script reads the `XSRF-TOKEN` cookie and only returns it to Wayfarer. If Wayfarer asks for a captcha, it stops. On the submit pages it also helps the page itself: if the precise location Wayfarer asks for does not arrive, it hands over the last real or approximate one from the browser. The Scopely terms forbid automating its site and the account could be suspended. The drafts interface is not public and may change without notice.
 
 ## Limits
 
