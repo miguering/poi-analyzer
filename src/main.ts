@@ -36,7 +36,6 @@ let marking = false;
 let loader: LoaderState = { pending: 0, failed: 0 };
 let flashing: string | undefined;
 
-// El primer pintado lo dispara el mapa al cargar; antes solo hay almacén.
 const store = new Store(
   localStorage,
   () => refresh(),
@@ -643,6 +642,9 @@ handle.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowUp') resize(1);
   if (e.key === 'ArrowDown') resize(-1);
 });
+
+// Sin esperar a que cargue el mapa base: los candidatos y las celdas no dependen de él.
+onMove();
 
 listenForCapture(({ pois, views }) => {
   const added = store.addPois(pois, reviewedCells(views));

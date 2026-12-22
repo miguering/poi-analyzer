@@ -95,7 +95,6 @@ export class MapView {
     this.map.addControl(new ScaleControl(), 'bottom-right');
     this.map.on('style.load', () => this.addLayers());
     this.map.on('moveend', onMove);
-    this.map.once('load', onMove);
     this.map.on('click', (e) => {
       const r = matchMedia('(pointer: coarse)').matches ? 16 : 7;
       const layers = ['pois', 'candidates'].filter((l) => this.map.getLayer(l));
