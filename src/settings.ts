@@ -35,18 +35,21 @@ export interface Settings {
   basemap: BasemapId;
   /** What the user has turned off on the map. */
   hide: string[];
+  /** Circles around stops and gyms where a Power Spot would not fit. */
+  range: boolean;
 }
 
 const KEY = 'poi-analyzer.settings';
 
 export function loadSettings(): Settings {
-  const defaults: Settings = { lang: detectLang(navigator.languages), theme: 'auto', basemap: 'auto', hide: ['no'] };
+  const defaults: Settings = { lang: detectLang(navigator.languages), theme: 'auto', basemap: 'auto', hide: ['no'], range: false };
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Settings>;
     const s = { ...defaults, ...saved };
     if (!(s.theme in THEMES)) s.theme = 'auto';
     if (!(s.basemap in BASEMAPS)) s.basemap = 'auto';
     if (s.lang !== 'es' && s.lang !== 'en') s.lang = defaults.lang;
+    s.range = s.range === true;
     if (!Array.isArray(s.hide)) s.hide = defaults.hide;
     return s;
   } catch {

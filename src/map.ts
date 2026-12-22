@@ -74,7 +74,7 @@ function basemapStyle(s: Settings): { style: string | StyleSpecification; lines:
   }
 }
 
-const SOURCES = ['l14', 'l14-label', 'l17', 'candidates', 'pois', 'route', 'selected'] as const;
+const SOURCES = ['l14', 'l14-label', 'l17', 'range', 'candidates', 'pois', 'route', 'selected'] as const;
 type SourceId = (typeof SOURCES)[number];
 type Data = GeoJSON.FeatureCollection;
 
@@ -328,6 +328,18 @@ export class MapView {
     );
   }
 
+  drawRange(around: LatLng[], meters: number): void {
+    this.set(
+      'range',
+      around.map((p) => {
+        const dy = meters / 111_195;
+        const dx = dy / Math.cos((p.lat * Math.PI) / 180);
+        const ring = Array.from({ length: 49 }, (_, i) => [p.lng + dx * Math.cos((i * Math.PI) / 24), p.lat + dy * Math.sin((i * Math.PI) / 24)]);
+        return { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ring] } };
+      }),
+    );
+  }
+
   /** A line between stops, with their number on top of each one. */
   drawRoute(stops: Stop[], own: Stop[]): void {
     const path: GeoJSON.Feature = {
@@ -392,6 +404,8 @@ export class MapView {
       source: 'l14',
       paint: { 'line-color': line, 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1, 17, 3.5] },
     });
+    m.addLayer({ id: 'range-fill', type: 'fill', source: 'range', paint: { 'fill-color': POI_COLORS.powerspot, 'fill-opacity': 0.13 } });
+    m.addLayer({ id: 'range-line', type: 'line', source: 'range', paint: { 'line-color': POI_COLORS.powerspot, 'line-width': 1.8 } });
     m.addLayer({
       id: 'candidates',
       type: 'circle',

@@ -22,6 +22,8 @@ type Detail = { kind: 'candidate' | 'poi' | 'stop'; id: string } | { kind: 'cell
 const MIN_LOAD_ZOOM = 14;
 /** There are thousands of doubtful ones: from further away they are only noise. */
 const DOUBTFUL_ZOOM = 14.5;
+/** From further away the circles are too small to be of any use. */
+const RANGE_ZOOM = 15.5;
 const LIST_MAX = 120;
 const MAX_RETRIES = 3;
 
@@ -148,6 +150,7 @@ function draw(): void {
   const shown = view.zoom < 13 ? [] : [...candidates.values()].filter((c) => near(c) && matches(c, filters, store) && (c.verdict.level !== 'low' || view.zoom >= DOUBTFUL_ZOOM));
   view.drawCandidates(shown, store.marks, (k) => store.isOccupied(k));
   view.drawPois(view.zoom < 11.5 ? [] : [...store.pois.values()].filter((p) => near(p) && !hiddenPois.has(shownType(p))));
+  view.drawRange(settings.range && view.zoom >= RANGE_ZOOM ? [...store.pois.values()].filter((p) => near(p) && occupies(p)) : [], POWERSPOT_MIN_M);
   view.drawRoute(
     store.stops('pending'),
     store.own().filter((s) => store.marks.get(s.id) !== 'pending'),
@@ -348,8 +351,12 @@ function emptyText(): string {
   return t('No candidates here with these filters. Move the map or turn on more types.');
 }
 
-function cellStatus(l17: string): string {
-  if (store.isOccupied(l17)) return t('cell taken');
+/** Far enough from every stop and gym, also those of the cells around. */
+const spotFits = (at: LatLng) => (store.nearest(at, occupies)?.meters ?? Infinity) >= POWERSPOT_MIN_M;
+
+function cellStatus(c: Candidate): string {
+  const { l17 } = c;
+  if (store.isOccupied(l17)) return spotFits(c) ? t('possible Power Spot') : t('cell taken');
   if (!store.reviewed.has(l14Of(l17))) return t('cell not reviewed');
   return toNextGym(store.count(l14Of(l17))) === 1 ? t('would add a gym') : t('free cell');
 }
@@ -361,7 +368,7 @@ function candidateRow(c: Candidate): HTMLElement {
     { type: 'button', onclick: () => open({ kind: 'candidate', id: c.id }) },
     h('span', { class: `dot ${c.verdict.level}` }),
     h('span', { class: 'name' }, c.title),
-    h('span', { class: 'meta' }, [t(c.verdict.label), cellStatus(c.l17), mark && t(MARKS[mark]).toLowerCase()].filter(Boolean).join(', ')),
+    h('span', { class: 'meta' }, [t(c.verdict.label), cellStatus(c), mark && t(MARKS[mark]).toLowerCase()].filter(Boolean).join(', ')),
   );
 }
 
@@ -415,23 +422,19 @@ function schoolWarning(at: LatLng): HTMLElement[] {
   return [h('div', { class: 'fact' }, h('strong', {}, school.name || t('School')), h('p', {}, t(SCHOOL_WHY)))];
 }
 
-const nearText = (at: LatLng) => {
-  const near = store.nearest(at, occupies);
-  return near ? t('The nearest stop or gym is “{name}”, {m} m away.', { name: near.poi.title, m: Math.round(near.meters) }) : '';
-};
-
 /** What would happen in Pokémon GO if a Wayspot were accepted here. */
 function outcome(at: LatLng, l17: string): HTMLElement {
   const l14 = l14Of(l17);
   const n = store.count(l14);
   const near = store.nearest(at, occupies);
-  const fact = (kind: string, title: string, text: string) => h('div', { class: `fact ${kind}` }, h('strong', {}, title), h('p', {}, text));
+  // Rounded down, so that 21.8 m does not read as the 22 that would be enough.
+  const distance = near ? t('The nearest stop or gym is “{name}”, {m} m away.', { name: near.poi.title, m: Math.floor(near.meters) }) : '';
+  const fact = (kind: string, title: string, text: string) =>
+    h('div', { class: `fact ${kind}` }, h('strong', {}, title), h('p', {}, text), distance && h('p', { class: 'small' }, distance));
   if (store.isOccupied(l17)) {
-    const spot =
-      near && near.meters < POWERSPOT_MIN_M
-        ? t('It does not look suitable for a Power Spot either, which needs about {m} m of separation.', { m: POWERSPOT_MIN_M })
-        : t('It could appear as a Power Spot, but the game decides that.');
-    return fact('', t('It would not become a PokéStop.'), `${t('The L17 cell is already taken')}. ${spot}`);
+    return spotFits(at)
+      ? fact('spot', t('Could appear as a Power Spot'), t('The L17 cell is taken, so it would not be a PokéStop, but it is {m} m or more from any other. Not all of them appear: the game chooses.', { m: POWERSPOT_MIN_M }))
+      : fact('', t('It would probably not appear in the game'), t('The L17 cell is taken, and a Power Spot needs about {m} m to any stop or gym.', { m: POWERSPOT_MIN_M }));
   }
   if (!store.reviewed.has(l14)) {
     return fact('', t('Cell not reviewed'), t('There is no recorded stop in this L17 cell, but you have not loaded the POIs in this area yet.'));
@@ -464,7 +467,7 @@ function candidateDetail(c: Candidate): HTMLElement[] {
     h('h2', {}, c.title),
     h('p', { class: 'soft' }, h('span', { class: `dot ${level}` }), ` ${t(label)}, ${t(LEVELS[level].one)}`),
     ...(duplicate && duplicate.meters < 20
-      ? [h('div', { class: 'fact' }, h('strong', {}, t('Possible duplicate')), h('p', {}, t('“{name}” is {m} m away.', { name: duplicate.poi.title, m: Math.round(duplicate.meters) })))]
+      ? [h('div', { class: 'fact' }, h('strong', {}, t('Possible duplicate')), h('p', {}, t('“{name}” is {m} m away.', { name: duplicate.poi.title, m: Math.floor(duplicate.meters) })))]
       : []),
     level === 'no' ? h('div', { class: 'fact' }, h('strong', {}, c.school && why === SCHOOL_WHY ? c.school : t('Wayfarer would reject it')), h('p', {}, t(why))) : outcome(c, c.l17),
     ...routeView.sendStatus(stop),
@@ -473,7 +476,6 @@ function candidateDetail(c: Candidate): HTMLElement[] {
       { id: 'info' },
       h('summary', {}, t('More information')),
       ...(level === 'no' ? [] : [h('p', {}, t(why))]),
-      h('p', {}, nearText(c)),
       mapLinks(c),
       h(
         'div',
@@ -650,9 +652,10 @@ function placeDetail(at: LatLng, id?: string): HTMLElement[] {
       h('dt', {}, t('L14 cell')),
       h('dd', {}, `${t('PokéStops and gyms: {n}', { n })}. ${known ? `${missingText(toNextGym(n))}.` : ''}`),
     ),
+    rangeRow(),
     ...schoolWarning(at),
-    ...(near && near.meters < 20 ? [h('div', { class: 'fact' }, h('strong', {}, t('Possible duplicate')), h('p', {}, t('“{name}” is {m} m away.', { name: near.poi.title, m: Math.round(near.meters) })))] : []),
     outcome(at, l17),
+    ...(near && near.meters < 20 ? [h('div', { class: 'fact' }, h('strong', {}, t('Possible duplicate')), h('p', {}, t('“{name}” is {m} m away.', { name: near.poi.title, m: Math.floor(near.meters) })))] : []),
     foot(button('place-done', id === undefined ? t('Put it here') : t('Move it here'), done, { class: 'main' })),
   ];
 }
@@ -725,28 +728,28 @@ const SHOW: { id: string; name: string; dot: HTMLElement; on: () => boolean; fli
   })),
 ];
 
+const toggleRow = (id: string, name: string, dot: HTMLElement, on: boolean, change: () => void) =>
+  h('label', { class: 'switch' }, dot, h('span', {}, name), h('input', { id, type: 'checkbox', role: 'switch', checked: on, onchange: change }));
+
+const rangeRow = () =>
+  toggleRow('show-range', t('{m} m circles around stops', { m: POWERSPOT_MIN_M }), h('span', { class: 'dot ring' }), settings.range, () => {
+    settings.range = !settings.range;
+    saveSettings(settings);
+    refresh();
+  });
+
 function showTab(): HTMLElement[] {
   return [
     h('h2', {}, t('What the map shows')),
     ...SHOW.map((o) =>
-      h(
-        'label',
-        { class: 'switch' },
-        o.dot,
-        h('span', {}, o.name),
-        h('input', {
-          id: `show-${o.id}`,
-          type: 'checkbox',
-          role: 'switch',
-          checked: o.on(),
-          onchange: () => {
-            o.flip();
-            settings.hide = SHOW.filter((x) => !x.on()).map((x) => x.id);
-            saveSettings(settings);
-          },
-        }),
-      ),
+      toggleRow(`show-${o.id}`, o.name, o.dot, o.on(), () => {
+        o.flip();
+        settings.hide = SHOW.filter((x) => !x.on()).map((x) => x.id);
+        saveSettings(settings);
+      }),
     ),
+    rangeRow(),
+    h('p', { class: 'soft small' }, t('The circles are seen up close. Outside them there is room for a Power Spot.')),
   ];
 }
 

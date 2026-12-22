@@ -32,7 +32,6 @@ export const es: Record<string, string> = {
   'Install the ': 'Instala el ',
   'Install the extension ': 'Instala la extensión ',
   'The L14 cell would go from {n} to {m}.': 'La celda L14 pasaría de {n} a {m}.',
-  'The L17 cell is already taken': 'La celda L17 ya está ocupada',
   'The aerial imagery comes from IGN and only covers Spain.': 'La imagen aérea es del IGN y solo cubre España.',
   'The nearest stop or gym is “{name}”, {m} m away.': 'La parada o gimnasio más cercano es «{name}», a {m} m.',
   Map: 'Mapa',
@@ -44,7 +43,6 @@ export const es: Record<string, string> = {
   'More filters (active)': 'Más filtros (activos)',
   'There is no recorded stop in this L17 cell, but you have not loaded the POIs in this area yet.':
     'No consta ninguna parada en esta celda L17, pero aún no has cargado los POIs de la zona.',
-  'It would not become a PokéStop.': 'No daría poképarada.',
   'Place not found.': 'No encuentro ese lugar.',
   'No candidates here with these filters. Move the map or turn on more types.':
     'No hay candidatos aquí con estos filtros. Mueve el mapa o activa más tipos.',
@@ -53,7 +51,6 @@ export const es: Record<string, string> = {
     'No queda espacio en el navegador. Exporta tus datos para no perderlos.',
   'POI name': 'Nombre del POI',
   'POI added.': 'POI añadido.',
-  'It could appear as a Power Spot, but the game decides that.': 'Podría salir como nodo energético, aunque eso lo decide el juego.',
   'Possible duplicate': 'Puede ser un duplicado',
   'Remove this POI': 'Quitar este POI',
   Reviewed: 'Revisada',
@@ -61,8 +58,6 @@ export const es: Record<string, string> = {
   'Not reviewed, {n} stops recorded': 'Sin revisar, {n} paradas anotadas',
   'Only in free L17 cells': 'Solo en celdas L17 libres',
   'Only those that would complete a gym': 'Solo los que completarían un gimnasio',
-  'It does not look suitable for a Power Spot either, which needs about {m} m of separation.':
-    'Tampoco parece apto para nodo energético, que necesita unos {m} m de separación.',
   'View on OpenStreetMap': 'Ver en OpenStreetMap',
   'View its cell': 'Ver su celda',
   'It already has all three possible gyms': 'Ya tiene los tres gimnasios posibles',
@@ -187,6 +182,14 @@ export const es: Record<string, string> = {
   'PokéStops and gyms: {n}': 'Paradas y gimnasios: {n}',
   'Put it here': 'Poner aquí',
   'Move it here': 'Mover aquí',
+
+  'Could appear as a Power Spot': 'Podría salir como nodo energético',
+  'The L17 cell is taken, so it would not be a PokéStop, but it is {m} m or more from any other. Not all of them appear: the game chooses.': 'La celda L17 está ocupada, así que no daría poképarada, pero está a {m} m o más de cualquier otra. No salen todos: lo decide el juego.',
+  'It would probably not appear in the game': 'Probablemente no saldría en el juego',
+  'The L17 cell is taken, and a Power Spot needs about {m} m to any stop or gym.': 'La celda L17 está ocupada, y un nodo energético necesita unos {m} m hasta cualquier parada o gimnasio.',
+  'possible Power Spot': 'posible nodo energético',
+  '{m} m circles around stops': 'Círculos de {m} m en las paradas',
+  'The circles are seen up close. Outside them there is room for a Power Spot.': 'Los círculos se ven de cerca. Fuera de ellos cabe un nodo energético.',
 
   // Settings
   Automatic: 'Automático',

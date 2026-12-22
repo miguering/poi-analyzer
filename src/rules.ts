@@ -4,7 +4,10 @@
  * L14.
  */
 export const GYM_AT = [2, 6, 20] as const;
-/** Minimum distance observed between a Power Spot and any stop or gym. */
+/**
+ * Minimum distance observed between a Power Spot and any active stop or gym, whatever its cell.
+ * Several can meet it: only up to two per L14 are active at once, and they rotate.
+ */
 export const POWERSPOT_MIN_M = 22;
 
 export function gymsFor(count: number): number {

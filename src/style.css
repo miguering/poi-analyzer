@@ -11,6 +11,7 @@
   --on-gold: #14342f;
   --good: #dff3ea;
   --gym: #fff0cc;
+  --spot: #f8e3f4;
   color-scheme: light;
   --high: #0b8f6a;
   --medium: #e08a00;
@@ -31,6 +32,7 @@
   --on-strong: #0c1f1c;
   --good: #17463a;
   --gym: #4d3d14;
+  --spot: #4a1f43;
   --low: #95a5ae;
   color-scheme: dark;
 }
@@ -107,6 +109,7 @@ button { cursor: pointer; }
 .switch input::before { content: ''; display: block; width: 20px; height: 20px; margin: 3px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #0005; transition: transform 0.15s; }
 .switch input:checked { background: var(--high); }
 .switch input:checked::before { transform: translateX(18px); }
+.dot.ring { border: 2px solid #b02a9c; background: none; }
 .dot.poi { width: 10px; height: 10px; border-radius: 0; transform: rotate(45deg); }
 
 #panel { position: absolute; z-index: 5; display: flex; flex-direction: column; background: var(--paper); overflow: hidden; }
@@ -173,6 +176,7 @@ summary { cursor: pointer; font-weight: 600; }
 .fact { margin: 12px 0; padding: 12px 14px; border-radius: 10px; background: var(--wash); }
 .fact.good { background: var(--good); }
 .fact.gym { background: var(--gym); }
+.fact.spot { background: var(--spot); }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
 .actions a, .actions button {
   border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; background: var(--field);
