@@ -118,6 +118,7 @@ describe('the script', () => {
       );
     run('');
     run('#something=else');
-    expect(touched).toEqual([]);
+    // Reading who loaded it, to recognise the bookmark, leaves no trace on the page.
+    expect(touched.filter((x) => x !== 'document.currentScript')).toEqual([]);
   });
 });

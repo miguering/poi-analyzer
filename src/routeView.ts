@@ -1,5 +1,5 @@
 import { h, link } from './dom';
-import { Drafter, type DraftOutcome, type DraftResult } from './drafts';
+import { bookmarkCode, Drafter, type DraftOutcome, type DraftResult } from './drafts';
 import { t } from './i18n';
 import { locate, warmLocation } from './location';
 import { directionsUrl, encodeRoute, isOwn, GOOGLE_MAX, googleRouteUrl, length, sortRoute, toKml, type Stop } from './route';
@@ -7,9 +7,17 @@ import type { LatLng } from './s2';
 import type { Store } from './store';
 
 /** The mark lets the script help that page with the location. It does not reach their server. */
-const SUBMIT = 'https://wayfarer.scopely.com/submit#poi-analyzer=draft';
+const SUBMIT = 'https://wayfarer.scopely.com/submit?tab=drafts#poi-analyzer=draft';
+const BOOKMARK_KEY = 'poi-analyzer.bookmark';
+const APP = 'https://miguering.github.io/poi-analyzer/';
 /** With more text the QR gets so dense that many cameras cannot read it. */
 const QR_MAX = 1200;
+
+/** Browsers where a bookmark is the way: there they run on a page, and scripts need another browser. */
+export function bookmarkKind(ua = navigator.userAgent, touch = navigator.maxTouchPoints): 'android' | 'iphone' | undefined {
+  if (/iP(hone|ad|od)/.test(ua) || (/Macintosh/.test(ua) && touch > 1)) return 'iphone';
+  return /Android/.test(ua) && !/EdgA|Firefox/.test(ua) ? 'android' : undefined;
+}
 
 export interface RouteContext {
   store: Store;
@@ -57,7 +65,10 @@ export function createRouteView(ctx: RouteContext) {
     const { id } = stop;
     const saved = outcome.result === 'ok';
     problem = saved || outcome.result === 'busy' ? undefined : { id, ...outcome };
-    if (saved) store.setDraft(stop, true);
+    if (saved) {
+      store.setDraft(stop, true);
+      if (byHand === id) byHand = undefined;
+    }
     flash(saved && outcome.attested === false ? t('Draft saved, but Wayfarer has not recorded that you are nearby. To submit it you will have to be within 10 km.') : RESULTS[outcome.result]);
     ctx.render();
   });
@@ -171,9 +182,78 @@ export function createRouteView(ctx: RouteContext) {
 
   /** Id of the place being sent without the script, whose steps are on screen. */
   let byHand: string | undefined;
+  /** Id of the place from which the bookmark is being set up. */
+  let settingUp: string | undefined;
+  const kind = bookmarkKind();
+  const hasBookmark = () => !!kind && localStorage.getItem(BOOKMARK_KEY) === '1';
   const isUntitled = (s: Stop) => s.title === t('New spot');
   const isDraft = (id: string) => !!store.route.find((x) => x.id === id)?.draft;
   const coords = (p: LatLng) => `${p.lat.toFixed(6)}, ${p.lng.toFixed(6)}`;
+
+  function openByHand(s: Stop): void {
+    settingUp = undefined;
+    byHand = s.id;
+    copied(coords(s), t('Location copied.'));
+    window.open(SUBMIT, '_blank', 'noopener');
+  }
+
+  function openForBookmark(s: Stop): void {
+    problem = undefined;
+    settingUp = undefined;
+    byHand = undefined;
+    if (!drafter.openForBookmark(s)) flash(RESULTS.blocked);
+  }
+
+  function setBookmark(on: boolean): void {
+    try {
+      if (on) localStorage.setItem(BOOKMARK_KEY, '1');
+      else localStorage.removeItem(BOOKMARK_KEY);
+    } catch {
+      /* no space left: it will be asked again */
+    }
+  }
+
+  const useBookmark = () =>
+    kind === 'iphone'
+      ? t('In Wayfarer, open your bookmarks and tap “draft”. Until then nothing is saved.')
+      : t('In Wayfarer, tap the address bar, type “draft” and tap the suggestion with that name. Until then nothing is saved.');
+
+  /** Done once. The bookmark runs on the Wayfarer page, with the session that is already there. */
+  function setUp(s: Stop): HTMLElement {
+    const steps =
+      kind === 'iphone'
+        ? [
+            t('Save this page as a bookmark from the Share button, with the name “draft”.'),
+            t('Open your bookmarks, tap Edit and then “draft”. Delete its address, paste the code and save.'),
+          ]
+        : [
+            t('Open the Chrome menu (⋮) and tap the star to save this page as a bookmark.'),
+            t('Tap Edit in the notice that appears. Change the name to “draft”, delete the address, paste the code and go back.'),
+          ];
+    return h(
+      'div',
+      { class: 'fact', id: 'set-up' },
+      h('strong', {}, t('This browser cannot save the draft on its own')),
+      h('p', {}, t('A bookmark does it. You prepare it once, and then run it in Wayfarer for each draft.')),
+      h('ol', {}, h('li', {}, t('Copy the code with the button below.')), ...steps.map((x) => h('li', {}, x))),
+      h(
+        'div',
+        { class: 'actions' },
+        button('copy-code', t('Copy code'), () => copied(bookmarkCode(APP), t('Code copied.'))),
+        button('bookmark-ready', t('I have it, open Wayfarer'), () => {
+          setBookmark(true);
+          openForBookmark(store.route.find((x) => x.id === s.id) ?? s);
+          ctx.render();
+        }),
+        button('use-hand', t('Do it by hand'), () => {
+          openByHand(s);
+          ctx.render();
+        }),
+      ),
+      h('p', { class: 'small soft' }, t('It uses your Wayfarer session, which never leaves your browser. The Scopely terms forbid automating its site and your account could be suspended.')),
+      kind === 'android' && h('p', { class: 'small soft' }, t('For many drafts, Edge or Firefox with the script from the “Load POIs” screen is quicker: one tap each.')),
+    );
+  }
 
   /** The main button of every place. It only ever makes a draft, and one per click. */
   function sendButton(s: Stop, main = true): HTMLElement {
@@ -190,13 +270,16 @@ export function createRouteView(ctx: RouteContext) {
       }
       if (ctx.hasScript()) {
         void drafter.create(now());
+      } else if (hasBookmark()) {
+        openForBookmark(now());
+      } else if (kind) {
+        // Nothing is opened yet: first it has to be clear that the draft does not save itself here.
+        settingUp = s.id;
       } else {
-        byHand = s.id;
-        copied(coords(s), t('Location copied.'));
-        window.open(SUBMIT, '_blank', 'noopener');
+        openByHand(s);
       }
       ctx.render();
-      document.getElementById('by-hand')?.scrollIntoView();
+      document.getElementById(settingUp === s.id ? 'set-up' : 'by-hand')?.scrollIntoView();
     };
     return h(
       'button',
@@ -215,6 +298,7 @@ export function createRouteView(ctx: RouteContext) {
     if (problem?.id === s.id) {
       return [h('div', { class: 'fact', id: 'draft-problem' }, h('strong', {}, t('The draft was not saved')), h('p', {}, RESULTS[problem.result]), h('p', { class: 'small soft' }, problem.detail))];
     }
+    if (settingUp === s.id && !ctx.hasScript()) return [setUp(s)];
     if (byHand === s.id && !ctx.hasScript()) {
       const title = () => store.route.find((x) => x.id === s.id)?.title ?? s.title;
       return [
@@ -242,6 +326,16 @@ export function createRouteView(ctx: RouteContext) {
         ),
       ];
     }
+    if (!ctx.hasScript() && hasBookmark()) {
+      return [
+        h('p', { class: 'soft small', id: 'use-bookmark' }, useBookmark()),
+        h('div', { class: 'actions' }, button('hand-done', t('I have saved it'), () => store.setDraft(s, true)), button('bookmark-again', t('Prepare the bookmark again'), () => {
+          setBookmark(false);
+          settingUp = s.id;
+          ctx.render();
+        })),
+      ];
+    }
     // Once a draft has been made, how it works is already known.
     if (store.route.some((x) => x.draft)) return [];
     return [
@@ -250,6 +344,8 @@ export function createRouteView(ctx: RouteContext) {
         { class: 'soft small' },
         ctx.hasScript()
           ? t('It saves a draft with the title and location, and you submit it from Wayfarer. The Scopely terms forbid automating its site, and your account could be suspended.')
+          : kind
+          ? t('This browser does not save the draft on its own. The button shows you how to do it.')
           : t('It copies the location and opens Wayfarer, where you save the draft. With the script from the “Load POIs” screen it is done for you.'),
       ),
     ];
