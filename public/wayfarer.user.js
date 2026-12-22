@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         POI Analyzer para Wayfarer
 // @namespace    poi-analyzer
-// @version      0.4.2
+// @version      0.4.3
 // @description  Sends POI Analyzer the Wayspots your map has already loaded and saves the candidates you choose as drafts.
 // @description:es Envía a POI Analyzer los Wayspots que ya ha cargado tu mapa y guarda como borrador los candidatos que elijas.
 // @match        https://wayfarer.scopely.com/*
@@ -30,7 +30,7 @@
   // From afar Wayfarer only shows a sample: those views cannot prove that a cell is empty.
   const MAX_SPAN = 0.03;
 
-  const VERSION = '0.4.2';
+  const VERSION = '0.4.3';
 
   const pois = new Map();
   const views = [];
@@ -223,6 +223,12 @@
   let waiting = [];
   const watches = {};
 
+  function stopWatch(precise) {
+    if (watches[precise] === undefined) return;
+    navigator.geolocation.clearWatch(watches[precise]);
+    delete watches[precise];
+  }
+
   function watchLocation() {
     if (!navigator.geolocation) {
       geoError = 'unavailable';
@@ -233,19 +239,73 @@
       if (watches[precise] !== undefined) continue;
       watches[precise] = navigator.geolocation.watchPosition(
         (p) => {
-          navigator.geolocation.clearWatch(watches[precise]);
-          delete watches[precise];
+          stopWatch(precise);
+          if (precise) stopWatch(false);
           if (precise || !fix?.precise || Date.now() - fix.time > FIX_MS) {
             fix = { lat: p.coords.latitude, lng: p.coords.longitude, time: Date.now(), precise };
           }
           waiting.forEach((done) => done());
           waiting = [];
         },
-        (e) => (geoError = `${e.code} ${e.message}`.trim()),
+        (e) => {
+          geoError = `${e.code} ${e.message}`.trim();
+          // With a location already, insisting would only compete with the page for it.
+          if (fix || e.code === 1) stopWatch(precise);
+        },
         { enableHighAccuracy: precise, timeout: 15000, maximumAge: precise ? 60000 : FIX_MS },
       );
     }
   }
+
+  /**
+   * To open a draft, Wayfarer asks for a brand new precise location and gives up after 10 seconds,
+   * which many computers cannot meet even with the permission granted. On those pages, if that
+   * fails, it gets the last real location the browser has, up to 10 minutes old, or the approximate
+   * one. If you have denied the permission, nothing changes.
+   */
+  function helpPageLocation() {
+    const geo = navigator.geolocation;
+    if (!geo) return;
+    const real = geo.getCurrentPosition.bind(geo);
+    geo.getCurrentPosition = (done, fail, options) => {
+      if (!location.pathname.startsWith('/submit')) return real(done, fail, options);
+      let settled = false;
+      let rough;
+      let refusal;
+      const finish = (p) => {
+        if (settled) return;
+        settled = true;
+        done(p);
+      };
+      const refuse = () => {
+        if (settled) return;
+        settled = true;
+        fail?.(refusal);
+      };
+      let roughFailed = false;
+      real(
+        (p) => {
+          rough = p;
+          if (refusal) finish(p);
+        },
+        () => {
+          roughFailed = true;
+          if (refusal) refuse();
+        },
+        { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 },
+      );
+      real(
+        finish,
+        (e) => {
+          refusal = e;
+          if (rough && e.code !== 1) finish(rough);
+          else if (roughFailed || e.code === 1) refuse();
+        },
+        { ...options, maximumAge: Math.max(options?.maximumAge ?? 0, 60000) },
+      );
+    };
+  }
+  helpPageLocation();
 
   /** On opening, only if you had already allowed it: nobody is asked before the first draft. */
   async function warmLocation() {
