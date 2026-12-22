@@ -29,13 +29,11 @@ Code, URLs and stored values are in English. Texts are written in English with `
 
 ## Existing POIs
 
-`public/wayfarer.user.js` is a userscript that opens the app inside the Wayfarer site, in a frame over its map. It works with Tampermonkey on computers and on Firefox and Edge for Android, and with Userscripts on Safari for iPhone.
+`public/wayfarer.user.js` is a userscript for Tampermonkey (computers, and Firefox and Edge on Android) or Userscripts (Safari on iPhone). The app tells it which area is on screen, and it asks Wayfarer for the POIs of that area with the same address the Wayfarer map uses. The browser adds the user's session by itself, so there are no cookies to copy, no server in between, and neither the app nor the script sees the session.
 
-As you move around in the app, the script moves the Wayfarer map underneath to the same area, and that map requests its POIs as usual. The script makes no map requests of its own: it listens to the responses and passes them on. The map underneath is a fixed size, 1200 px on phones and 1700 px on computers, so that whole L14 cells fit in it, and it only moves when the view leaves what it has loaded. It never signs in for you: without a session it steps aside, and it does the same whenever Wayfarer shows a dialog.
+Areas are level 12 S2 cells, at most 12 per view, one request at a time with a pause, and they are not asked for again for a day. Nothing is requested until the user agrees. If Wayfarer answers with a sign-in page, a captcha or a rejection, it stops and says so; it does not retry by itself. If the browser does not add the session from the app's page, a Wayfarer tab opened by the user makes the same requests and closes itself.
 
-Browsers may block or wipe the storage of a framed site, so `src/storage.ts` keeps the data through the script, in an IndexedDB database of the Wayfarer site. The first time it is opened from the app's own tab, the favourites and POIs saved there are copied over.
-
-The Scopely terms forbid extracting its content and automating its site, so the account may be sanctioned. The map hook relies on how the site is built today and may stop working without notice.
+On the Wayfarer site the script does nothing in tabs that were not opened from the app, so it does not get in the way of other tools. The Scopely terms forbid extracting its content and automating its site, so the account may be sanctioned.
 
 An L14 cell is only treated as reviewed if it has been seen whole and up close in Wayfarer, or if you mark it by hand. Otherwise the app does not claim that a cell is free.
 
