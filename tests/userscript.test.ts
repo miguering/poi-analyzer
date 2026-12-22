@@ -3,7 +3,7 @@ import { SCRIPT_VERSION } from '../src/importer';
 import script from '../public/wayfarer.user.js?raw';
 
 /** Extracts the two pure functions from the script, which cannot be imported whole. */
-const source = script.slice(script.indexOf('  const inGame'), script.indexOf('  const pair ='));
+const source = script.slice(script.indexOf('    const inGame'), script.indexOf('    /** Address of an area'));
 const typeOf = new Function(`${source}; return (gmo) => typeOf(inGame(gmo));`)() as (gmo: unknown) => string;
 const go = (entity: string, status = 'ACTIVE') => ({ gameBrand: 'HOLOHOLO', entity, status });
 
@@ -28,7 +28,7 @@ describe('POI type in the Wayfarer script', () => {
 });
 
 describe('location for the Wayfarer pages', () => {
-  const helper = script.slice(script.indexOf('  function helpPageLocation()'), script.indexOf('  helpPageLocation();'));
+  const helper = script.slice(script.indexOf('    function helpPageLocation()'), script.indexOf('    helpPageLocation();'));
   type Ask = (done: (p: unknown) => void, fail: (e: { code: number }) => void, o: PositionOptions) => void;
   const page = (real: Ask, pathname = '/submit/draft') => {
     const navigator = { geolocation: { getCurrentPosition: real } };

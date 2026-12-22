@@ -4,10 +4,10 @@ import { t } from './i18n';
 import { locate, warmLocation } from './location';
 import { directionsUrl, encodeRoute, GOOGLE_MAX, googleRouteUrl, length, sortRoute, toKml, type Stop } from './route';
 import type { LatLng } from './s2';
-import { embedded, WAYFARER } from './storage';
 import type { Store } from './store';
 
-const SUBMIT = 'https://wayfarer.scopely.com/submit';
+/** The mark lets the script help that page with the location. It does not reach their server. */
+const SUBMIT = 'https://wayfarer.scopely.com/submit#poi-analyzer=draft';
 /** With more text the QR gets so dense that many cameras cannot read it. */
 const QR_MAX = 1200;
 
@@ -69,9 +69,7 @@ export function createRouteView(ctx: RouteContext) {
 
   async function share(): Promise<void> {
     const stops = store.stops('pending');
-    // From inside Wayfarer it opens there too: the script passes the route on.
-    const page = embedded ? `${WAYFARER}/mapview` : `${location.origin}${location.pathname}`;
-    const url = `${page}#route=${await encodeRoute(stops)}`;
+    const url = `${location.origin}${location.pathname}#route=${await encodeRoute(stops)}`;
     if (matchMedia('(pointer: coarse)').matches && navigator.share) {
       await navigator.share({ url }).catch(() => {});
       return;

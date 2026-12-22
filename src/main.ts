@@ -6,7 +6,6 @@ import { BASEMAPS, isDark, loadSettings, onSystemTheme, saveSettings, THEMES, ty
 import { CATEGORIES, LEVELS, type Category, type Level } from './classify';
 import { h, link } from './dom';
 import { CAPTURE_KEY, createLoadView } from './loadView';
-import { WayfarerMap } from './embed';
 import { MapView, POI_COLORS, type Hit } from './map';
 import { firstVisit, saveView, startView } from './start';
 import { PlaceLoader, type LoaderState } from './overpass';
@@ -14,7 +13,6 @@ import { decodeRoute, directionsUrl, type Stop } from './route';
 import { createRouteView } from './routeView';
 import { gymsFor, POWERSPOT_MIN_M, toNextGym } from './rules';
 import { SchoolIndex } from './schools';
-import { embedded, onStored, storage } from './storage';
 import { cellCenter, cellKey, cellToken, cover, parseKey, type LatLng } from './s2';
 import { isInactive, isManual, KEY as DATA_KEY, l14Of, l17Of, MARKS, occupies, POI_TYPES, Store, type Mark, type Poi, type PoiType } from './store';
 
@@ -59,7 +57,7 @@ let detail: Detail | undefined;
 let loader: LoaderState = { pending: 0, failed: 0 };
 
 const store = new Store(
-  storage,
+  localStorage,
   () => refresh(),
   () => flash(t('The browser is out of space. Export your data so you do not lose it.')),
 );
@@ -92,12 +90,21 @@ const routeView = createRouteView({
   outcome: (at) => h('div', {}, ...schoolWarning(at), outcome(at, l17Of(at))),
 });
 
-const wayfarer = embedded ? new WayfarerMap(refresh) : undefined;
-const loadView = createLoadView({ store, view, wayfarer, flash, refresh, saveFile, show: () => show('load') });
+const loadView = createLoadView({
+  store,
+  flash,
+  refresh,
+  saveFile,
+  onSource: () => {
+    renderLoader();
+    refresh();
+  },
+});
+const { source } = loadView;
 
 function onMove(): void {
   if (view.zoom >= MIN_LOAD_ZOOM) places.request(view.bounds);
-  wayfarer?.follow(view.bounds, view.zoom);
+  source.follow(view.bounds, view.zoom);
   saveView(view.map);
   retries = 0;
   renderLoader();
@@ -144,7 +151,7 @@ let retries = 0;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 /** OpenStreetMap works in the background: a thin line while it loads, and it retries by itself. */
 function renderLoader(): void {
-  $('progress').hidden = !loader.pending;
+  $('progress').hidden = !loader.pending && !source.loading;
   const failed = !loader.pending && loader.failed > 0;
   $('retry').hidden = !failed || retries < MAX_RETRIES;
   clearTimeout(retryTimer);
@@ -179,12 +186,23 @@ function renderHint(): void {
   const known =
     cells.some((c) => c.reviewed) ||
     [...store.pois.values()].some((p) => p.lat >= south && p.lat <= north && p.lng >= west && p.lng <= east);
-  if (wayfarer) {
-    if (!known && wayfarer.slow) return say('slow', t('Wayfarer is not sending the POIs for this area. Check that you are signed in.'), t('See Wayfarer'), () => wayfarer.leave());
-    hint.hidden = true;
-    return;
+  const openWayfarer = () => {
+    if (!source.openWayfarer()) flash(t('The browser blocked the Wayfarer tab. Allow pop-ups for this site.'));
+  };
+  switch (source.state) {
+    case 'missing':
+    case 'old':
+      if (source.state === 'missing' && known) break;
+      return say(source.state, source.state === 'old' ? t('Update the script to load the POIs.') : t('Without the Wayfarer POIs there is no telling which cells are free.'), t('How to load them'), () => show('load'));
+    case 'consent':
+      return say('consent', t('The app will ask Wayfarer for the POIs of each area with your session. Their terms forbid it and your account could be suspended.'), t('Agree and load'), () => source.agree());
+    case 'login':
+      return say('login', t('Wayfarer does not see your session. Open it and, if it asks you to, sign in.'), t('Open Wayfarer'), openWayfarer);
+    case 'limit':
+      return say('limit', t('Wayfarer has rejected the requests. It is best to wait a while before trying again.'), t('Retry'), () => source.retry());
+    case 'failed':
+      return say('failed', t('Wayfarer did not give the POIs of this area.'), t('Retry'), () => source.retry());
   }
-  if (!known) return say('load', t('First, open the map in Wayfarer. Without its POIs there is no telling which cells are free.'), t('How to open it'), () => show('load'));
   hint.hidden = true;
 }
 
@@ -694,8 +712,7 @@ function renderMenu(): void {
       go('favourites', '★', t('Favourites'), store.stops('pending').length),
       go('candidates', '●', t('Candidates in this area')),
       go('cells', '▦', t('Cells close to a gym')),
-      go('load', '⇩', embedded ? t('Backup and transfer') : t('Load POIs'), store.pois.size),
-      ...(wayfarer ? [h('button', { type: 'button', id: 'leave', onclick: () => wayfarer.leave() }, h('span', { 'aria-hidden': 'true' }, '↗'), t('See Wayfarer'))] : []),
+      go('load', '⇩', t('Load POIs'), store.pois.size),
     ),
     h(
       'details',
@@ -853,9 +870,9 @@ window.addEventListener('hashchange', () => {
 });
 
 // Another tab of the app has saved changes: otherwise this one would show old data and overwrite them.
-onStored((key) => {
-  if (key === DATA_KEY || key === null) store.reload();
-  if (key === CAPTURE_KEY) refresh();
+window.addEventListener('storage', (e) => {
+  if (e.key === DATA_KEY || e.key === null) store.reload();
+  if (e.key === CAPTURE_KEY) refresh();
 });
 
 // ---------- New version ----------
