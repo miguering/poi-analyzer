@@ -1,14 +1,14 @@
 import { distance, type LatLng } from './s2';
 
-/** Un sitio elegido para visitar. Guarda sus datos para que sirva sin cobertura. */
+/** A place chosen to visit. Keeps its own data so that it works without coverage. */
 export interface Stop extends LatLng {
   id: string;
   title: string;
-  /** Ya hay un borrador suyo en Wayfarer. */
+  /** It already has a draft in Wayfarer. */
   draft?: boolean;
 }
 
-/** Google admite 9 paradas intermedias y el destino. */
+/** Google allows 9 waypoints plus the destination. */
 export const GOOGLE_MAX = 10;
 const TITLE_MAX = 200;
 
@@ -24,7 +24,7 @@ export function parseStop(v: unknown): Stop | undefined {
 export const length = (stops: LatLng[]) =>
   stops.reduce((sum, p, i) => (i ? sum + distance(stops[i - 1], p) : 0), 0);
 
-/** Recorrido corto a pie: el vecino más cercano y luego deshace los cruces (2-opt). */
+/** Short walking route: nearest neighbour first, then crossings are undone (2-opt). */
 export function sortRoute<T extends LatLng>(stops: T[], from: LatLng): T[] {
   const left = [...stops];
   const out: T[] = [];
@@ -55,7 +55,7 @@ const at = (p: LatLng) => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`;
 
 export const directionsUrl = (p: LatLng) => `https://www.google.com/maps/dir/?api=1&travelmode=walking&destination=${at(p)}`;
 
-/** Sin origen, Google Maps sale desde donde estés. */
+/** Without an origin, Google Maps starts from wherever you are. */
 export function googleRouteUrl(stops: LatLng[]): string {
   const some = stops.slice(0, GOOGLE_MAX);
   const via = some.slice(0, -1).map(at).join('|');
@@ -64,11 +64,11 @@ export function googleRouteUrl(stops: LatLng[]): string {
 
 const xml = (s: string) =>
   s
-    // XML 1.0 no admite caracteres de control, ni siquiera escapados.
+    // XML 1.0 does not allow control characters, not even escaped.
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
     .replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-/** KML para Google My Maps, Google Earth, Organic Maps u OsmAnd. */
+/** KML for Google My Maps, Google Earth, Organic Maps or OsmAnd. */
 export function toKml(stops: Stop[], name: string): string {
   const marks = stops.map(
     (s, i) =>
@@ -81,13 +81,13 @@ export function toKml(stops: Stop[], name: string): string {
   );
 }
 
-// ---------- Enlace para pasar la ruta al móvil ----------
+// ---------- Link to send the route to a phone ----------
 
 async function pipe(data: Uint8Array<ArrayBuffer>, through: CompressionStream | DecompressionStream) {
   return new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(through)).arrayBuffer());
 }
 
-/** La ruta viaja tras la almohadilla de la URL, que el navegador nunca envía al servidor. */
+/** The route travels after the hash of the URL, which the browser never sends to the server. */
 export async function encodeRoute(stops: Stop[]): Promise<string> {
   const rows = stops.map((s) => [s.id, s.title, Number(s.lat.toFixed(6)), Number(s.lng.toFixed(6)), s.draft ? 1 : 0]);
   const bytes = await pipe(new TextEncoder().encode(JSON.stringify(rows)), new CompressionStream('deflate-raw'));

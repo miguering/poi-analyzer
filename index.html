@@ -1,28 +1,28 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>POI Analyzer</title>
-    <meta name="description" content="Encuentra candidatos a Wayspot y las celdas donde caben poképaradas y gimnasios." />
+    <meta name="description" content="Find Wayspot candidates and the cells where PokéStops and gyms fit." />
     <meta name="theme-color" content="#14342f" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
   </head>
   <body>
-    <div id="map" aria-label="Mapa"></div>
+    <div id="map" aria-label="Map"></div>
     <form id="search" role="search">
-      <input type="search" name="q" placeholder="Buscar ciudad o dirección" aria-label="Buscar ciudad o dirección" autocomplete="off" />
-      <button type="submit">Buscar</button>
+      <input type="search" name="q" placeholder="Search for a city or address" aria-label="Search for a city or address" autocomplete="off" />
+      <button type="submit">Search</button>
     </form>
     <div id="tools">
-      <button id="open-settings" type="button" aria-expanded="false" aria-controls="settings">Capas</button>
+      <button id="open-settings" type="button" aria-expanded="false" aria-controls="settings">Layers</button>
     </div>
     <div id="show" class="chips" role="group"></div>
     <div id="settings" hidden></div>
     <div id="notice" role="status" hidden></div>
     <aside id="panel" data-size="half">
-      <button id="handle" type="button" aria-label="Ampliar o reducir el panel"></button>
+      <button id="handle" type="button" aria-label="Expand or collapse the panel"></button>
       <div id="content"></div>
     </aside>
     <script type="module" src="/src/main.ts"></script>

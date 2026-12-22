@@ -1,8 +1,9 @@
 // ==UserScript==
 // @name         POI Analyzer para Wayfarer
 // @namespace    poi-analyzer
-// @version      0.4.0
-// @description  Envía a POI Analyzer los Wayspots que ya ha cargado tu mapa y guarda como borrador los candidatos que elijas.
+// @version      0.4.1
+// @description  Sends POI Analyzer the Wayspots your map has already loaded and saves the candidates you choose as drafts.
+// @description:es Envía a POI Analyzer los Wayspots que ya ha cargado tu mapa y guarda como borrador los candidatos que elijas.
 // @match        https://wayfarer.scopely.com/*
 // @updateURL    https://miguering.github.io/poi-analyzer/wayfarer.user.js
 // @downloadURL  https://miguering.github.io/poi-analyzer/wayfarer.user.js
@@ -11,30 +12,32 @@
 // ==/UserScript==
 
 /*
- * Captura: solo escucha las respuestas que la propia página pide mientras mueves el mapa,
- * y se lo pasa a la pestaña de POI Analyzer. Si no hay ninguna abierta, sale un botón para abrirla.
- * Borradores: guarda uno cada vez que lo pides en POI Analyzer. Para eso hace dos peticiones a
- * Wayfarer con tu sesión y lee la cookie XSRF-TOKEN, que solo se devuelve a Wayfarer.
- * Nunca envía una propuesta: eso lo haces tú.
- * Aviso: las condiciones de Scopely prohíben extraer su contenido y automatizar su web.
- * Podrían suspender tu cuenta. Úsalo bajo tu responsabilidad.
+ * Capture: it only listens to the responses the page itself requests while you move the map,
+ * and passes them to the POI Analyzer tab. If none is open, a button appears to open it.
+ * Drafts: it saves one each time you ask for it in POI Analyzer. That takes two requests to
+ * Wayfarer with your session, and reading the XSRF-TOKEN cookie, only ever returned to Wayfarer.
+ * It never submits a nomination: that is up to you.
+ * Warning: the Scopely terms forbid extracting its content and automating its site.
+ * Your account could be suspended. Use it at your own risk.
+ *
+ * Do not change @name: Tampermonkey would install a second copy next to the old one.
  */
 (() => {
   'use strict';
   const APP = 'https://miguering.github.io/poi-analyzer/';
   const APP_ORIGIN = new URL(APP).origin;
   const ENDPOINT = '/api/v1/vault/mapview/gcs';
-  // De lejos, Wayfarer enseña solo una muestra: esas vistas no sirven para dar una celda por vacía.
+  // From afar Wayfarer only shows a sample: those views cannot prove that a cell is empty.
   const MAX_SPAN = 0.03;
 
-  const VERSION = '0.4.0';
+  const VERSION = '0.4.1';
 
   const pois = new Map();
   const views = [];
   let button;
 
-  // Lo que aún no ha llegado a la app. Cada vista va con todos sus POIs, porque la app
-  // entiende que lo que falte dentro de una vista ya no existe.
+  // What has not reached the app yet. Each view goes with all its POIs, because the app
+  // understands that whatever is missing inside a view no longer exists.
   let queue = { pois: new Map(), views: [] };
   let sending;
   let app = window.opener;
@@ -45,9 +48,9 @@
       .filter((g) => String(g.gameBrand).toUpperCase() === 'HOLOHOLO')
       .map((g) => ({ entity: String(g.entity).toUpperCase(), status: String(g.status ?? '').trim().toUpperCase() }));
 
-  // Mismo criterio que el mapa de Wayfarer: naranja si algún dato es ACTIVE y blanco si no.
-  // Una parada o un gimnasio en blanco no salen en el juego, así que no cuentan como tales.
-  // Los nodos energéticos sí: rotan, y estar inactivo es parte de su ciclo.
+  // Same rule as the Wayfarer map: orange if any entry is ACTIVE and white otherwise.
+  // A white stop or gym is not in the game, so it does not count as one.
+  // Power Spots do: they rotate, and being inactive is part of their cycle.
   const typeOf = (games) => {
     const live = games.filter((g) => g.status === 'ACTIVE').map((g) => g.entity);
     if (live.some((e) => e.includes('GYM'))) return 'gym';
@@ -68,7 +71,7 @@
         if (!p.poiId || !Number.isFinite(p.latE6) || !Number.isFinite(p.lngE6)) continue;
         const poi = {
           id: p.poiId,
-          title: p.title || 'Sin nombre',
+          title: p.title || 'Unnamed',
           lat: p.latE6 / 1e6,
           lng: p.lngE6 / 1e6,
           type: typeOf(inGame(p.gmo)),
@@ -87,7 +90,7 @@
       render();
       flush();
     } catch (e) {
-      console.warn('POI Analyzer no entendió la respuesta', e);
+      console.warn('POI Analyzer could not read the response', e);
     }
   }
 
@@ -113,7 +116,7 @@
   const pack = (list, seen) => ({ script: VERSION, pois: [...list.values()], views: seen });
   const payload = () => pack(pois, views);
 
-  /** Pasa a la app lo nuevo sin que haya que pulsar nada. Si no contesta, se guarda para luego. */
+  /** Passes the new data to the app with no button to press. If it does not answer, it is kept for later. */
   function flush() {
     if (sending || !app || app.closed || !queue.pois.size) return;
     const batch = queue;
@@ -152,7 +155,7 @@
   function send() {
     if (linked && app && !app.closed) return app.focus();
     const origin = APP_ORIGIN;
-    const opened = window.open(`${APP}#recibir`, 'poi-analyzer');
+    const opened = window.open(`${APP}#receive`, 'poi-analyzer');
     let done = false;
     const onMessage = (e) => {
       if (e.origin !== origin) return;
@@ -165,15 +168,15 @@
       }
     };
     window.addEventListener('message', onMessage);
-    // Si el navegador corta la comunicación entre pestañas, queda el archivo.
+    // If the browser cuts communication between tabs, there is still the file.
     setTimeout(() => {
       window.removeEventListener('message', onMessage);
       if (!done) download();
     }, opened ? 15000 : 0);
   }
 
-  // La versión 0.1 se llamaba de otra forma, y Tampermonkey la deja instalada junto a esta.
-  // Su botón cae justo encima del nuestro y manda datos sin el estado de cada parada.
+  // Version 0.1 had another name, and Tampermonkey leaves it installed next to this one.
+  // Its button falls right on top of ours and sends data without the status of each stop.
   function dropOldButtons() {
     for (const b of document.querySelectorAll('body > button')) {
       if (b !== button && /POI Analyzer$/.test(b.textContent)) b.remove();
@@ -201,14 +204,14 @@
     button.textContent = `${text} (${VERSION})`;
   }
 
-  // ---------- Borradores ----------
+  // ---------- Drafts ----------
 
   const DRAFT = '/api/v1/vault/submit/draft';
   let saving = false;
 
   const isPlace = (p) => Number.isFinite(p?.lat) && Number.isFinite(p?.lng) && Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180;
 
-  /** Tu ubicación real: Wayfarer la pide para guardar el borrador. */
+  /** Your real location: Wayfarer asks for it to save the draft. */
   function locate() {
     return new Promise((done, fail) => {
       const no = () => fail(new Error('location'));
@@ -235,7 +238,7 @@
     });
     if (res.status === 401 || res.status === 403) throw new Error('login');
     const data = await res.json();
-    // Si Wayfarer pide una comprobación, se para aquí y la hace el usuario en su web.
+    // If Wayfarer asks for a check, it stops here and the user does it on their site.
     if (data.captcha) throw new Error('captcha');
     if (!res.ok || data.code !== 'OK') throw new Error('failed');
     return data.result;
@@ -261,7 +264,7 @@
     setTimeout(() => box.remove(), 8000);
   }
 
-  // Solo la app puede pedirlos: cualquier otra web que abra Wayfarer se ignora.
+  // Only the app may ask for them: any other site that opens Wayfarer is ignored.
   window.addEventListener('message', async (e) => {
     if (e.origin !== APP_ORIGIN || e.data?.type !== 'poi-analyzer:draft') return;
     const { request, draft, user } = e.data;
@@ -277,7 +280,7 @@
       toast(spanish ? `Borrador guardado: ${title}. Ya puedes volver a POI Analyzer.` : `Draft saved: ${title}. You can go back to POI Analyzer.`);
       reply('draft-result', 'ok');
     } catch (err) {
-      console.warn('POI Analyzer no pudo guardar el borrador', err);
+      console.warn('POI Analyzer could not save the draft', err);
       const known = ['location', 'login', 'captcha'].includes(err.message);
       toast(spanish ? 'No se ha guardado el borrador. Vuelve a POI Analyzer para ver el motivo.' : 'The draft was not saved. Go back to POI Analyzer to see why.');
       reply('draft-result', known ? err.message : 'failed');

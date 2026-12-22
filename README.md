@@ -1,13 +1,13 @@
 # POI Analyzer
 
-Mapa web para encontrar candidatos a Wayspot y saber en qué celdas caben poképaradas y gimnasios. Funciona en móvil y ordenador, en cualquier zona del mundo.
+Web map to find Wayspot candidates and see in which cells PokéStops and gyms fit. It works on phones and computers, anywhere in the world.
 
-- Dibuja las celdas S2 de nivel 14 y 17.
-- Busca candidatos en OpenStreetMap solo en la zona visible y los guarda en el navegador durante 14 días.
-- Los ordena en buenos, posibles, dudosos y no aptos, con el motivo. No oculta los dudosos.
-- Cruza los candidatos con los POIs existentes y dice cuántos faltan para el siguiente gimnasio (2, 6 y 20 paradas y gimnasios por celda L14).
+- Draws the level 14 and 17 S2 cells. Those missing three or fewer POIs for another gym stand out in amber, and in red if only one is missing.
+- Looks for candidates in OpenStreetMap only in the visible area, and keeps them in the browser for 14 days.
+- Sorts them into good, possible, doubtful and not eligible, with the reason. Doubtful ones are not hidden.
+- Crosses the candidates with the existing POIs and tells how many are missing for the next gym (2, 6 and 20 stops and gyms per L14 cell).
 
-## Desarrollo
+## Development
 
 ```bash
 npm install
@@ -16,37 +16,37 @@ npm test
 npm run build
 ```
 
-Es una web estática, sin servidor propio: TypeScript, Vite y MapLibre GL.
+It is a static site with no server of its own: TypeScript, Vite and MapLibre GL.
 
-## Claves de mapas
+## Map keys
 
-`VITE_CARTO_KEY` y `VITE_ESRI_KEY` se ponen al compilar, desde los secretos `CARTO_KEY` y `ESRI_KEY` del repositorio. Llegan al navegador, así que deben estar restringidas al dominio de la app. Sin clave, su capa no aparece.
+`VITE_CARTO_KEY` and `VITE_ESRI_KEY` are set at build time, from the repository secrets `CARTO_KEY` and `ESRI_KEY`. They reach the browser, so they must be restricted to the app's domain. Without its key, a layer does not appear.
 
-## Idiomas
+## Languages
 
-Los textos se escriben en español con `t('...')` y su traducción inglesa va en `src/en.ts`. Las pruebas fallan si falta alguna.
+Code, URLs and stored values are in English. Texts are written in English with `t('...')` and their Spanish translation goes in `src/es.ts`. The tests fail if any is missing. `src/legacy.ts` keeps old links and data, which had Spanish names, working.
 
-## POIs existentes
+## Existing POIs
 
-`public/wayfarer.user.js` es un script para Tampermonkey. Escucha las respuestas que el mapa de Wayfarer ya pide en tu navegador y pasa los POIs a la app mientras mueves ese mapa. Si no hay ninguna pestaña de la app abierta, sale un botón para abrirla. Las condiciones de Scopely prohíben extraer su contenido, así que puede haber sanciones a la cuenta.
+`public/wayfarer.user.js` is a Tampermonkey script. It listens to the responses the Wayfarer map already requests in your browser and passes the POIs to the app while you move that map. If no tab of the app is open, a button appears to open it. The Scopely terms forbid extracting its content, so the account may be sanctioned.
 
-Una celda L14 solo se da por revisada si se ha visto entera y de cerca en Wayfarer, o si la marcas a mano. Sin eso, la app no afirma que una celda esté libre.
+An L14 cell is only treated as reviewed if it has been seen whole and up close in Wayfarer, or if you mark it by hand. Otherwise the app does not claim that a cell is free.
 
-También se pueden marcar celdas a mano o importar JSON, GeoJSON y CSV.
+Cells can also be marked by hand, and JSON, GeoJSON and CSV files can be imported.
 
-## Favoritos y borradores
+## Favourites and drafts
 
-Los candidatos marcados «Favorito» forman una ruta que se puede ordenar, abrir en Google Maps, pasar al móvil por enlace o QR y exportar en KML para My Maps. El enlace lleva la ruta tras la almohadilla, que no llega a ningún servidor.
+Candidates marked as favourites form a route that can be sorted, opened in Google Maps, sent to a phone by link or QR code and exported as KML for My Maps. The link carries the route after the hash, which never reaches a server.
 
-Desde cada punto se puede guardar un borrador en Wayfarer. La app se lo pide al mismo script, que hace dos peticiones a Wayfarer con la sesión del usuario: crear y guardar. Va un clic por borrador y nunca envía la propuesta. El script lee la cookie `XSRF-TOKEN` y solo se la devuelve a Wayfarer. Si Wayfarer pide un captcha, se detiene. Las condiciones de Scopely prohíben automatizar su web y podrían suspender la cuenta. La interfaz de borradores no es pública y puede cambiar sin aviso.
+A draft can be saved in Wayfarer from each place. The app asks the same script, which makes two requests to Wayfarer with the user's session: create and save. It takes one click per draft and never submits the nomination. The script reads the `XSRF-TOKEN` cookie and only returns it to Wayfarer. If Wayfarer asks for a captcha, it stops. The Scopely terms forbid automating its site and the account could be suspended. The drafts interface is not public and may change without notice.
 
-## Límites
+## Limits
 
-- Las reglas de celdas y nodos energéticos son observaciones de la comunidad, no reglas oficiales.
-- Las capas Voyager (CARTO) y Satélite (Esri) usan claves con cupo mensual. La de Esri caduca como máximo al año y hay que renovarla.
-- La ortofoto del IGN solo cubre España.
-- Los datos no se sincronizan entre dispositivos: hay que exportar e importar el archivo. La ruta sí se puede pasar con un enlace.
+- The rules for cells and Power Spots are community observations, not official rules.
+- The Voyager (CARTO) and Satellite (Esri) layers use keys with a monthly quota. The Esri one expires after a year at most and must be renewed.
+- The IGN aerial imagery only covers Spain.
+- Data is not synced between devices: the file has to be exported and imported. The route can be sent with a link.
 
-## Datos
+## Data
 
-© colaboradores de OpenStreetMap (ODbL). Mapa base de OpenFreeMap y OpenMapTiles. Voyager de CARTO. Satélite de Esri. Ortofoto PNOA del IGN.
+© OpenStreetMap contributors (ODbL). Basemap by OpenFreeMap and OpenMapTiles. Voyager by CARTO. Satellite by Esri. PNOA aerial imagery by IGN.

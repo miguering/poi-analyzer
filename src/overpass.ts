@@ -7,14 +7,14 @@ export interface OsmPlace extends LatLng {
   tags: Tags;
 }
 
-/** Las teselas fijas hacen que cada zona se pida una vez y se reutilice. */
+/** Fixed tiles make each area be requested once and reused. */
 const TILE_ZOOM = 14;
 const TTL = 14 * 24 * 3600 * 1000;
 const CACHE_VERSION = 'v1';
 /**
- * El servidor principal (overpass-api.de) pide que no lo usen webs ni apps, así
- * que se usan instancias abiertas. Dresel reparte el mundo por continentes y
- * devuelve vacío fuera del suyo; private.coffee es mundial y queda de reserva.
+ * The main server (overpass-api.de) asks websites and apps not to use it, so
+ * open instances are used. Dresel splits the world by continent and returns
+ * nothing outside its own; private.coffee is worldwide and stays as a fallback.
  */
 const DRESEL = 'https://ovp.dresel.systems';
 const GLOBAL = 'https://overpass.private.coffee/api/interpreter';
@@ -28,7 +28,7 @@ const REGIONS = {
   oceania: `${DRESEL}/api-oc/interpreter`,
 };
 
-/** Instancias por probar, la más probable primero. Las zonas limítrofes llevan varias. */
+/** Instances to try, most likely first. Border areas carry several. */
 export function endpointsFor({ lat, lng }: LatLng): string[] {
   const r = REGIONS;
   const pick = () => {
@@ -79,7 +79,7 @@ export function tileBounds(t: Tile): Bounds {
 
 function query(t: Tile): string {
   const b = tileBounds(t);
-  // Se omiten las plazas de aparcamiento sueltas: son miles y nunca son un lugar.
+  // Single parking spaces are left out: there are thousands and they are never a place.
   const parts = [
     '[amenity][amenity!~"^(parking_space|parking_entrance)$"]',
     '[tourism]',
@@ -140,8 +140,8 @@ async function ask(endpoint: string, t: Tile): Promise<OsmPlace[]> {
     body: new URLSearchParams({ data: query(t) }),
     signal: AbortSignal.timeout(75_000),
   });
-  if (!res.ok) throw new Error(`Overpass respondió ${res.status}`);
-  // Algunos fallos llegan como 200: en HTML (json() falla) o con datos a medias y un aviso.
+  if (!res.ok) throw new Error(`Overpass answered ${res.status}`);
+  // Some failures arrive as 200: as HTML (json() throws) or as partial data with a remark.
   const json = (await res.json()) as { elements: RawElement[]; remark?: string };
   if (json.remark && /error|timed out/i.test(json.remark)) throw new Error(json.remark);
   return parseElements(json.elements);
@@ -162,7 +162,7 @@ export async function download(t: Tile): Promise<OsmPlace[]> {
         failed.add(endpoint);
       }
     }
-    // Un vacío solo es fiable si lo confirma la región más probable o la instancia mundial.
+    // An empty result is only trusted if the most likely region or the worldwide instance confirms it.
     if (!failed.has(endpoints[0]) || !failed.has(GLOBAL)) return [];
     await sleep(2500);
   }
@@ -185,7 +185,7 @@ export class PlaceLoader {
     private readonly onState: (s: LoaderState) => void,
   ) {}
 
-  /** Sustituye la cola: lo que quedó fuera de la vista deja de pedirse. */
+  /** Replaces the queue: whatever left the view is no longer requested. */
   request(b: Bounds): void {
     this.queue = tilesFor(b).filter((t) => {
       const k = tileKey(t);

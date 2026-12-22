@@ -1,18 +1,23 @@
+import { t } from './i18n';
+import { upgradeMarks } from './legacy';
 import { parseStop } from './route';
 import { cellKey, cellRing, cover, type Bounds } from './s2';
 import { MARKS, POI_TYPES, type Mark, type Poi, type PoiType, type Snapshot } from './store';
 
-/** Lo que manda el script de captura desde Wayfarer. */
+/** What the capture script sends from Wayfarer. */
 export interface Capture {
   pois: Poi[];
-  /** Zonas vistas de cerca, donde el mapa enseña todos los POIs. */
+  /** Areas seen up close, where the map shows every POI. */
   views: Bounds[];
-  /** Versión del script; las anteriores a la 0.4.0 no la mandan. */
+  /** Script version; those before 0.4.0 do not send it. */
   script?: string;
 }
 
-/** La de public/wayfarer.user.js; una prueba comprueba que coinciden. */
-export const SCRIPT_VERSION = '0.4.0';
+/** The one in public/wayfarer.user.js; a test checks that they match. */
+export const SCRIPT_VERSION = '0.4.1';
+/** Older ones miss the status of each stop. Later releases that do not need reinstalling leave this alone. */
+const SCRIPT_MIN = '0.4.0';
+export const isOldScript = (v: string) => v.localeCompare(SCRIPT_MIN, 'en', { numeric: true }) < 0;
 
 const num = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN);
 const rec = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
@@ -28,7 +33,7 @@ export function typeFrom(v: unknown): PoiType {
 function toPoi(o: Record<string, unknown>, lat: number, lng: number): Poi | undefined {
   if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) return undefined;
   const id = o.id ?? o.guid ?? o.poiId ?? `${lat.toFixed(6)},${lng.toFixed(6)}`;
-  const title = o.title ?? o.name ?? o.nombre ?? o.titulo ?? 'Sin nombre';
+  const title = o.title ?? o.name ?? o.nombre ?? o.titulo ?? t('Unnamed');
   const poi: Poi = { id: String(id), title: String(title).slice(0, 200), lat, lng, type: typeFrom(o.type ?? o.tipo) };
   if (typeof o.game === 'string') poi.game = o.game.slice(0, 200);
   if (typeof o.absent === 'boolean') poi.absent = o.absent;
@@ -47,7 +52,7 @@ function fromObject(v: unknown): Poi | undefined {
 
 const clean = <T>(xs: (T | undefined)[]) => xs.filter((x): x is T => x !== undefined);
 
-/** L14 completas dentro de alguna zona vista: solo ahí un hueco es de verdad un hueco. */
+/** L14 cells whole inside some seen area: only there is a gap really a gap. */
 export function reviewedCells(views: Bounds[]): string[] {
   const out = new Set<string>();
   for (const b of views) {
@@ -78,7 +83,7 @@ const keysAt = (v: unknown, level: number) =>
   Array.isArray(v) ? v.filter((k): k is string => typeof k === 'string' && KEY_RE.exec(k)?.[1] === String(level)) : [];
 
 function parseSnapshot(o: Record<string, unknown>): Snapshot {
-  const marks = Object.entries(rec(o.marks)).filter((e): e is [string, Mark] => String(e[1]) in MARKS);
+  const marks = Object.entries(upgradeMarks(o.marks)).filter((e): e is [string, Mark] => String(e[1]) in MARKS);
   return {
     version: 1,
     pois: clean((Array.isArray(o.pois) ? o.pois : []).map(fromObject)),
@@ -110,7 +115,7 @@ function parseCsv(text: string): Poi[] {
   return clean(rows.slice(1).map((r) => fromObject(Object.fromEntries(split(r).map((v, i) => [head[i], v])))));
 }
 
-/** Acepta copias de esta app, capturas, GeoJSON, listas JSON y CSV con lat y lng. */
+/** Accepts this app's backups, captures, GeoJSON, JSON lists and CSV with lat and lng. */
 export function parseFile(text: string): Snapshot {
   const empty: Snapshot = { version: 1, pois: [], occupied: [], reviewed: [], marks: {}, route: [] };
   let json: unknown;

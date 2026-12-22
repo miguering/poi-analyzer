@@ -7,8 +7,8 @@ const WAIT_MS = 30_000;
 export type DraftResult = 'ok' | 'silent' | 'busy' | 'blocked' | 'location' | 'login' | 'captcha' | 'failed';
 
 /**
- * Pide al script de la pestaña de Wayfarer que guarde un borrador. Va de uno en
- * uno y siempre por un clic del usuario. Aquí no llega ninguna credencial.
+ * Asks the script in the Wayfarer tab to save a draft. One at a time and always
+ * after a click by the user. No credentials ever reach this side.
  */
 export class Drafter {
   private tab: Window | null = null;
@@ -31,7 +31,7 @@ export class Drafter {
     });
   }
 
-  /** Id del sitio cuyo borrador se está guardando. */
+  /** Id of the place whose draft is being saved. */
   get saving(): string | undefined {
     return this.wanted?.stop.id;
   }
@@ -41,12 +41,12 @@ export class Drafter {
     this.wanted = { request: `${Date.now()}-${stop.id}`, stop, taken: false };
     this.timer = setTimeout(() => this.finish('silent'), WAIT_MS);
     if (this.tab && !this.tab.closed) {
-      // La pestaña de Wayfarer está oculta y ahí el navegador no da la ubicación: se toma en esta.
+      // The Wayfarer tab is hidden, and the browser gives no location there: it is taken in this one.
       this.wanted.user = await locate();
       this.post();
       return;
     }
-    // Nada de esperas antes de abrir, o el navegador la tomaría por una ventana emergente.
+    // No awaiting before opening, or the browser would treat it as a pop-up.
     this.tab = window.open(`${WAYFARER}/submit`, 'poi-analyzer-wayfarer');
     if (!this.tab) this.finish('blocked');
   }
@@ -62,7 +62,7 @@ export class Drafter {
     const id = this.wanted?.stop.id;
     clearTimeout(this.timer);
     this.wanted = undefined;
-    // Sin respuesta, esa pestaña puede no tener ya el script: la próxima vez se abre de nuevo.
+    // No answer: that tab may no longer have the script, so next time it is opened again.
     if (result === 'silent') this.tab = null;
     if (id) this.onResult(id, result);
   }

@@ -1,17 +1,17 @@
 /**
- * Reglas de Pokémon GO. Son observaciones de la comunidad, no reglas oficiales:
- * una poképarada nueva por celda L17, y gimnasios al llegar a 2, 6 y 20 paradas
- * y gimnasios en la L14.
+ * Pokémon GO rules. They are community observations, not official rules: one new
+ * PokéStop per L17 cell, and gyms on reaching 2, 6 and 20 stops and gyms in the
+ * L14.
  */
 export const GYM_AT = [2, 6, 20] as const;
-/** Distancia mínima observada entre un nodo energético y cualquier parada o gimnasio. */
+/** Minimum distance observed between a Power Spot and any stop or gym. */
 export const POWERSPOT_MIN_M = 22;
 
 export function gymsFor(count: number): number {
   return GYM_AT.filter((n) => count >= n).length;
 }
 
-/** Cuántas paradas faltan para el siguiente gimnasio; 0 si ya no habrá más. */
+/** How many stops are missing for the next gym; 0 if there will be no more. */
 export function toNextGym(count: number): number {
   const next = GYM_AT.find((n) => count < n);
   return next === undefined ? 0 : next - count;

@@ -12,9 +12,9 @@
   --good: #dff3ea;
   --gym: #fff0cc;
   color-scheme: light;
-  --alta: #0b8f6a;
-  --media: #e08a00;
-  --baja: #7b8a94;
+  --high: #0b8f6a;
+  --medium: #e08a00;
+  --low: #7b8a94;
   --no: #b8483f;
   --panel: 384px;
   color: var(--ink);
@@ -31,7 +31,7 @@
   --on-strong: #0c1f1c;
   --good: #17463a;
   --gym: #4d3d14;
-  --baja: #95a5ae;
+  --low: #95a5ae;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -96,9 +96,9 @@ p { margin: 6px 0; }
 .chip { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: var(--paper); font-size: 14px; }
 .chip[aria-pressed='true'] { background: var(--strong); border-color: var(--strong); color: var(--on-strong); }
 .chip .dot { margin-right: 6px; }
-.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1px solid #fff; background: var(--baja); }
-.dot.alta { background: var(--alta); }
-.dot.media { background: var(--media); }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1px solid #fff; background: var(--low); }
+.dot.high { background: var(--high); }
+.dot.medium { background: var(--medium); }
 .dot.no { background: var(--no); }
 
 details { margin-top: 12px; }

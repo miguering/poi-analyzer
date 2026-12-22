@@ -1,3 +1,4 @@
+import { upgradeMarks } from './legacy';
 import { parseStop, type Stop } from './route';
 import { cellAt, cellKey, distance, parent, parseKey, type LatLng } from './s2';
 
@@ -6,23 +7,23 @@ export interface Poi extends LatLng {
   id: string;
   title: string;
   type: PoiType;
-  /** Lo que Wayfarer dice de él en Pokémon GO, tal cual, para revisar recuentos. */
+  /** What Wayfarer says about it in Pokémon GO, verbatim, to check counts. */
   game?: string;
-  /** El usuario ha comprobado que no sale en el juego: se guarda, pero no cuenta. */
+  /** The user has checked that it is not in the game: it is kept but not counted. */
   absent?: boolean;
 }
-export type Mark = 'pendiente' | 'propuesto' | 'descartado';
+export type Mark = 'pending' | 'proposed' | 'discarded';
 
 export const POI_TYPES: Record<PoiType, string> = {
-  stop: 'Poképarada',
-  gym: 'Gimnasio',
-  powerspot: 'Nodo energético',
-  wayspot: 'Wayspot fuera de Pokémon GO',
+  stop: 'PokéStop',
+  gym: 'Gym',
+  powerspot: 'Power Spot',
+  wayspot: 'Wayspot not in Pokémon GO',
 };
 export const MARKS: Record<Mark, string> = {
-  pendiente: 'Favorito',
-  propuesto: 'Ya propuesto',
-  descartado: 'Descartar',
+  pending: 'Favourite',
+  proposed: 'Already submitted',
+  discarded: 'Discard',
 };
 
 export interface Snapshot {
@@ -31,16 +32,16 @@ export interface Snapshot {
   occupied: string[];
   reviewed: string[];
   marks: Record<string, Mark>;
-  /** Sitios marcados «Favorito» o «Ya propuesto», en el orden de visita. */
+  /** Places marked as favourite or already proposed, in visiting order. */
   route: Stop[];
 }
 
-/** Solo paradas y gimnasios gastan celda L17; el resto convive con ellos. */
+/** Only stops and gyms use up an L17 cell; everything else coexists with them. */
 export const occupies = (p: Poi) => !p.absent && (p.type === 'stop' || p.type === 'gym');
 
 export const isManual = (p: Poi) => p.id.startsWith('manual-');
 
-export const KEY = 'poi-analyzer.datos';
+export const KEY = 'poi-analyzer.data';
 export const l17Of = (p: LatLng) => cellKey(cellAt(p, 17));
 export const l14Of = (l17: string) => cellKey(parent(parseKey(l17), 14));
 
@@ -50,9 +51,9 @@ export class Store {
   reviewed = new Set<string>();
   marks = new Map<string, Mark>();
   /**
-   * Paradas y gimnasios por L14. Se cuenta cada POI: aunque lo normal es uno por
-   * L17, si Wayfarer dice que hay dos en la misma celda, son dos. Una celda
-   * marcada a mano suma uno solo mientras no haya ningún POI que la explique.
+   * Stops and gyms per L14. Every POI counts: one per L17 is the norm, but if
+   * Wayfarer says there are two in the same cell, they are two. A cell marked by
+   * hand adds just one, and only while no POI explains it.
    */
   private counts = new Map<string, number>();
   private occupiedL17 = new Set<string>();
@@ -67,7 +68,7 @@ export class Store {
     this.load();
   }
 
-  /** Relee lo guardado: otra pestaña de la app puede haber recibido una captura. */
+  /** Reads the saved data again: another tab of the app may have received a capture. */
   reload(): void {
     this.empty();
     this.load();
@@ -78,7 +79,7 @@ export class Store {
       const raw = this.storage.getItem(KEY);
       if (raw) this.merge(JSON.parse(raw) as Snapshot);
     } catch {
-      /* datos ilegibles o almacenamiento bloqueado: se empieza de cero */
+      /* unreadable data or blocked storage: start from scratch */
     }
     this.index();
   }
@@ -118,9 +119,9 @@ export class Store {
     return this.pois.size - before;
   }
   /**
-   * Wayfarer manda en las celdas L14 que la captura ha visto enteras: ahí se
-   * quitan los POIs que ya no aparecen y las marcas a mano que los suplían.
-   * Los POIs añadidos a mano se respetan.
+   * Wayfarer rules in the L14 cells the capture has seen whole: POIs that no
+   * longer appear there are removed, and so are the hand marks standing in for them.
+   * POIs added by hand are respected.
    */
   applyCapture(pois: Poi[], reviewed: string[]): { added: number; removed: number } {
     const fresh = new Set(pois.map((p) => p.id));
@@ -134,7 +135,7 @@ export class Store {
     for (const l17 of this.occupied) if (seen.has(l14Of(l17))) this.occupied.delete(l17);
     return { added: this.addPois(pois, reviewed), removed };
   }
-  /** Todo lo que suma en una L14: sus paradas y gimnasios, y las celdas marcadas a mano. */
+  /** Everything that adds up in an L14: its stops and gyms, and the cells marked by hand. */
   counted(l14: string): { pois: Poi[]; byHand: string[] } {
     return {
       pois: [...this.pois.values()].filter((p) => occupies(p) && l14Of(l17Of(p)) === l14),
@@ -159,7 +160,7 @@ export class Store {
     if (!this.reviewed.delete(l14)) this.reviewed.add(l14);
     this.commit();
   }
-  /** `place` hace falta la primera vez que un sitio entra en la ruta. */
+  /** `place` is needed the first time a place joins the route. */
   setMark(id: string, mark: Mark | undefined, place?: Stop): void {
     if (mark) this.marks.set(id, mark);
     else this.marks.delete(id);
@@ -174,22 +175,22 @@ export class Store {
     this.route = this.route.map((s) => (s.id === id ? { ...s, ...patch } : s));
     this.commit();
   }
-  /** Pone estas paradas primero y en este orden. */
+  /** Puts these stops first and in this order. */
   reorder(first: Stop[]): void {
     const ids = new Set(first.map((s) => s.id));
     this.route = [...first, ...this.route.filter((s) => !ids.has(s.id))];
     this.commit();
   }
-  /** Ruta que llega por enlace desde otro dispositivo. */
+  /** Route arriving through a link from another device. */
   receive(stops: Stop[]): void {
     for (const s of stops) {
-      if (this.marks.get(s.id) !== 'propuesto') this.marks.set(s.id, 'pendiente');
+      if (this.marks.get(s.id) !== 'proposed') this.marks.set(s.id, 'pending');
       this.route = this.route.filter((x) => x.id !== s.id);
       this.route.push(s);
     }
     this.commit();
   }
-  /** Da nombre y posición a marcas guardadas antes de que existiera la ruta. */
+  /** Gives a name and position to marks saved before the route existed. */
   adopt(places: Iterable<Stop>): void {
     const known = new Set(this.route.map((s) => s.id));
     const missing = [...places].filter((p) => !known.has(p.id) && this.inRoute(p));
@@ -221,7 +222,7 @@ export class Store {
     for (const p of s.pois ?? []) this.put(p);
     for (const k of s.occupied ?? []) this.occupied.add(k);
     for (const k of s.reviewed ?? []) this.reviewed.add(k);
-    for (const [id, m] of Object.entries(s.marks ?? {})) this.marks.set(id, m);
+    for (const [id, m] of Object.entries(upgradeMarks<Mark>(s.marks))) this.marks.set(id, m);
     for (const v of s.route ?? []) {
       const stop = parseStop(v);
       if (stop && this.inRoute(stop)) this.addStop(stop);
@@ -229,8 +230,8 @@ export class Store {
   }
 
   /**
-   * Volver a importar un POI no borra lo que el usuario comprobó en el juego, ni
-   * cambia el estado que ya se sabía por un dato que no lo trae.
+   * Importing a POI again does not erase what the user checked in the game, nor
+   * does data without a status overwrite the one already known.
    */
   private put(p: Poi): void {
     const old = this.pois.get(p.id);
@@ -240,7 +241,7 @@ export class Store {
   }
   private inRoute(s: Stop): boolean {
     const mark = this.marks.get(s.id);
-    return mark === 'pendiente' || mark === 'propuesto';
+    return mark === 'pending' || mark === 'proposed';
   }
   private addStop({ id, title, lat, lng, draft }: Stop): void {
     if (this.route.some((s) => s.id === id)) return;

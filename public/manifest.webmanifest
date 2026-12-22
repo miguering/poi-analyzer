@@ -1,7 +1,7 @@
 {
   "name": "POI Analyzer",
   "short_name": "POI Analyzer",
-  "lang": "es",
+  "lang": "en",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#f4f7f5",

@@ -16,7 +16,7 @@ export interface Candidate extends LatLng {
 
 export interface Filters {
   levels: Set<Level>;
-  /** Vacío significa todas. */
+  /** Empty means all of them. */
   categories: Set<Category>;
   onlyFree: boolean;
   onlyGym: boolean;
@@ -29,7 +29,7 @@ export function toCandidate(p: OsmPlace): Candidate {
   return { ...p, verdict, title: titleOf(p.tags, verdict), l17, l14: l14Of(l17) };
 }
 
-const LEVEL_SCORE: Record<Level, number> = { alta: 30, media: 20, baja: 10, no: 0 };
+const LEVEL_SCORE: Record<Level, number> = { high: 30, medium: 20, low: 10, no: 0 };
 
 export interface CellSummary {
   l14: string;
@@ -37,7 +37,7 @@ export interface CellSummary {
   gyms: number;
   missing: number;
   reviewed: boolean;
-  /** Celdas L17 libres con al menos un candidato bueno o posible. */
+  /** Free L17 cells with at least one good or possible candidate. */
   freeWithCandidates: number;
 }
 
@@ -49,10 +49,10 @@ export function matches(c: Candidate, f: Filters, store: Store): boolean {
   return !f.text || `${c.title} ${t(c.verdict.label)}`.toLowerCase().includes(f.text.toLowerCase());
 }
 
-/** Primero lo más aceptable; a igualdad, lo que abre celda y acerca un gimnasio. */
+/** Most acceptable first; on a tie, whatever opens a cell and brings a gym closer. */
 export function score(c: Candidate, store: Store): number {
   const mark = store.marks.get(c.id);
-  if (mark === 'descartado') return -100;
+  if (mark === 'discarded') return -100;
   let s = LEVEL_SCORE[c.verdict.level];
   if (c.tags.name) s += 3;
   if (!store.isOccupied(c.l17)) {
@@ -65,8 +65,8 @@ export function score(c: Candidate, store: Store): number {
 export function summarize(l14s: string[], candidates: Iterable<Candidate>, store: Store): CellSummary[] {
   const free = new Map<string, Set<string>>(l14s.map((k) => [k, new Set()]));
   for (const c of candidates) {
-    if (c.verdict.level !== 'alta' && c.verdict.level !== 'media') continue;
-    if (store.marks.get(c.id) === 'descartado' || store.isOccupied(c.l17)) continue;
+    if (c.verdict.level !== 'high' && c.verdict.level !== 'medium') continue;
+    if (store.marks.get(c.id) === 'discarded' || store.isOccupied(c.l17)) continue;
     free.get(c.l14)?.add(c.l17);
   }
   return l14s.map((l14) => {
@@ -82,5 +82,5 @@ export function summarize(l14s: string[], candidates: Iterable<Candidate>, store
   });
 }
 
-/** Un gimnasio es viable si hay candidatos en suficientes celdas libres distintas. */
+/** A gym is reachable if there are candidates in enough different free cells. */
 export const gymReachable = (s: CellSummary) => s.missing > 0 && s.freeWithCandidates >= s.missing;

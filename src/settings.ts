@@ -3,10 +3,10 @@ import { detectLang, type Lang } from './i18n';
 export type Theme = 'auto' | 'light' | 'dark';
 export type BasemapId = 'auto' | 'light' | 'dark' | 'color' | 'osm' | 'voyager' | 'satellite' | 'pnoa';
 
-export const THEMES: Record<Theme, string> = { auto: 'Automático', light: 'Día', dark: 'Noche' };
+export const THEMES: Record<Theme, string> = { auto: 'Automatic', light: 'Day', dark: 'Night' };
 /**
- * Claves de mapas base. Se ponen al compilar y viajan al navegador, así que no
- * son secretas: las protege su restricción al dominio de la app.
+ * Basemap keys. They are set at build time and travel to the browser, so they
+ * are not secret: what protects them is being restricted to the app's domain.
  */
 export const KEYS = {
   carto: (import.meta.env.VITE_CARTO_KEY ?? '').trim(),
@@ -14,17 +14,17 @@ export const KEYS = {
 };
 
 const ALL_BASEMAPS: Record<BasemapId, string> = {
-  auto: 'Según el modo',
-  light: 'Claro',
-  dark: 'Oscuro',
-  color: 'Color',
+  auto: 'Match mode',
+  light: 'Light',
+  dark: 'Dark',
+  color: 'Colour',
   osm: 'OpenStreetMap',
   voyager: 'Voyager',
-  satellite: 'Satélite',
-  pnoa: 'Ortofoto (España)',
+  satellite: 'Satellite',
+  pnoa: 'Aerial photo (Spain)',
 };
 
-/** Sin su clave, una capa no se ofrece. */
+/** Without its key, a layer is not offered. */
 export const BASEMAPS = Object.fromEntries(
   Object.entries(ALL_BASEMAPS).filter(([id]) => (id !== 'voyager' || KEYS.carto) && (id !== 'satellite' || KEYS.esri)),
 ) as Record<BasemapId, string>;
@@ -35,7 +35,7 @@ export interface Settings {
   basemap: BasemapId;
 }
 
-const KEY = 'poi-analyzer.ajustes';
+const KEY = 'poi-analyzer.settings';
 
 export function loadSettings(): Settings {
   const defaults: Settings = { lang: detectLang(navigator.languages), theme: 'auto', basemap: 'auto' };
@@ -55,7 +55,7 @@ export function saveSettings(s: Settings): void {
   try {
     localStorage.setItem(KEY, JSON.stringify(s));
   } catch {
-    /* modo privado: los ajustes duran lo que la pestaña */
+    /* private mode: settings last as long as the tab */
   }
 }
 

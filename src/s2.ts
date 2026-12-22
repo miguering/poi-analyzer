@@ -1,7 +1,7 @@
 /**
- * Geometría S2 mínima: lo justo para dibujar y contar celdas.
- * Una celda se identifica por cara, i, j en su propio nivel, así que el padre
- * se obtiene desplazando bits. Los tests la comparan con nodes2ts.
+ * Minimal S2 geometry: just enough to draw and count cells.
+ * A cell is identified by face, i, j at its own level, so its parent is
+ * obtained by shifting bits. The tests compare it with nodes2ts.
  */
 export interface Cell {
   face: number;
@@ -87,7 +87,7 @@ function pointST(c: Cell, di: number, dj: number): LatLng {
 
 export const cellCenter = (c: Cell) => pointST(c, 0.5, 0.5);
 
-/** Anillo cerrado [lng, lat], continuo aunque la celda cruce el antimeridiano. */
+/** Closed ring [lng, lat], continuous even if the cell crosses the antimeridian. */
 export function cellRing(c: Cell): [number, number][] {
   const base = cellCenter(c).lng;
   return [
@@ -105,7 +105,7 @@ export function cellRing(c: Cell): [number, number][] {
   });
 }
 
-/** Las ocho vecinas. En el borde de una cara, el punto exterior cae en la cara contigua. */
+/** The eight neighbours. At the edge of a face, the outer point falls on the adjacent face. */
 function neighbours(c: Cell): Cell[] {
   const out: Cell[] = [];
   for (let di = -1; di <= 1; di++) {
@@ -118,7 +118,7 @@ function neighbours(c: Cell): Cell[] {
 
 const wrap = (lng: number) => ((((lng + 180) % 360) + 360) % 360) - 180;
 
-/** Celdas que tocan el rectángulo, o null si serían más de `max`. */
+/** Cells touching the rectangle, or null if there would be more than `max`. */
 export function cover(b: Bounds, level: number, max: number): Cell[] | null {
   const mid = { lat: (b.south + b.north) / 2, lng: (b.west + b.east) / 2 };
   const start = cellAt({ lat: mid.lat, lng: wrap(mid.lng) }, level);
@@ -158,7 +158,7 @@ const IJ_TO_POS = [
 ];
 const POS_TO_ORIENTATION = [1, 0, 0, 3];
 
-/** Identificador S2 estándar en hexadecimal, el que usan otras herramientas. */
+/** Standard S2 token in hexadecimal, the one other tools use. */
 export function cellToken(c: Cell): string {
   let orientation = c.face & 1;
   let pos = 0n;
@@ -173,7 +173,7 @@ export function cellToken(c: Cell): string {
   return id.toString(16).padStart(16, '0').replace(/0+$/, '');
 }
 
-/** Distancia en metros. */
+/** Distance in metres. */
 export function distance(a: LatLng, b: LatLng): number {
   const s1 = Math.sin(((b.lat - a.lat) * RAD) / 2);
   const s2 = Math.sin(((b.lng - a.lng) * RAD) / 2);

@@ -1,4 +1,4 @@
-name: Publicar
+name: Publish
 on:
   push:
     branches: [main]
@@ -25,18 +25,18 @@ jobs:
         env:
           VITE_CARTO_KEY: ${{ secrets.CARTO_KEY }}
           VITE_ESRI_KEY: ${{ secrets.ESRI_KEY }}
-      - name: Avisar si falta alguna clave de mapas
+      - name: Warn if a map key is missing
         env:
           CARTO_KEY: ${{ secrets.CARTO_KEY }}
           ESRI_KEY: ${{ secrets.ESRI_KEY }}
         run: |
-          [ -n "$CARTO_KEY" ] || echo "::warning::Falta CARTO_KEY: no se ofrece Voyager"
-          [ -n "$ESRI_KEY" ] || echo "::warning::Falta ESRI_KEY: no se ofrece Satélite"
+          [ -n "$CARTO_KEY" ] || echo "::warning::CARTO_KEY is missing: Voyager is not offered"
+          [ -n "$ESRI_KEY" ] || echo "::warning::ESRI_KEY is missing: Satellite is not offered"
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
-  # Aparte, para poder reintentar la publicación sin volver a subir el artefacto.
+  # Separate, so that publishing can be retried without uploading the artifact again.
   deploy:
     needs: build
     runs-on: ubuntu-latest

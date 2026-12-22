@@ -1,24 +1,24 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { CATEGORIES, classify, LEVELS, RULES } from '../src/classify';
-import { en } from '../src/en';
+import { es } from '../src/es';
 import { detectLang, setLang, t } from '../src/i18n';
 import { MARKS, POI_TYPES } from '../src/store';
 
 const sources = import.meta.glob('../src/*.ts', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
 const holes = (s: string) => (s.match(/\{\w+\}/g) ?? []).sort();
 
-afterEach(() => setLang('es'));
+afterEach(() => setLang('en'));
 
-describe('traducciones', () => {
-  it('no falta ninguna de las que usa la interfaz', () => {
+describe('translations', () => {
+  it('none of those used by the interface is missing', () => {
     const used = Object.entries(sources)
-      .filter(([file]) => !/\/(i18n|en)\.ts$/.test(file))
-      .flatMap(([, code]) => [...code.matchAll(/\bt\('((?:[^'\\]|\\.)+)'/g)].map((m) => m[1]));
+      .filter(([file]) => !/\/(i18n|es)\.ts$/.test(file))
+      .flatMap(([, code]) => [...code.matchAll(/\bt\('((?:[^'\\]|\\.)+)'/g)].map((m) => m[1].replace(/\\(.)/g, '$1')));
     expect(used.length).toBeGreaterThan(60);
-    expect(used.filter((k) => !(k in en))).toEqual([]);
+    expect(used.filter((k) => !(k in es))).toEqual([]);
   });
 
-  it('no falta ninguna de las tablas ni de la clasificación', () => {
+  it('none of the tables or the classification is missing', () => {
     const texts = [
       ...RULES.flatMap((r) => [r[3], r[5]]),
       ...Object.values(CATEGORIES),
@@ -29,17 +29,17 @@ describe('traducciones', () => {
         (tags) => classify(tags as unknown as Record<string, string>).why,
       ),
     ];
-    expect(texts.filter((k) => !(k in en))).toEqual([]);
+    expect(texts.filter((k) => !(k in es))).toEqual([]);
   });
 
-  it('conservan los huecos', () => {
-    expect(Object.entries(en).filter(([k, v]) => holes(k).join() !== holes(v).join())).toEqual([]);
+  it('they keep the holes', () => {
+    expect(Object.entries(es).filter(([k, v]) => holes(k).join() !== holes(v).join())).toEqual([]);
   });
 
-  it('rellena huecos en ambos idiomas y elige según el navegador', () => {
-    expect(t('Faltan {n} para otro gimnasio', { n: 2 })).toBe('Faltan 2 para otro gimnasio');
-    setLang('en');
-    expect(t('Faltan {n} para otro gimnasio', { n: 2 })).toBe('2 more for another gym');
+  it('fills holes in both languages and picks one from the browser', () => {
+    expect(t('{n} more for another gym', { n: 2 })).toBe('2 more for another gym');
+    setLang('es');
+    expect(t('{n} more for another gym', { n: 2 })).toBe('Faltan 2 para otro gimnasio');
     expect([detectLang(['es-ES']), detectLang(['en-GB', 'es']), detectLang([])]).toEqual(['es', 'en', 'en']);
   });
 });

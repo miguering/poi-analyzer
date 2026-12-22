@@ -30,7 +30,7 @@ const raster = (tiles: string[], attribution: string, maxzoom: number, tileSize 
 });
 const OSM_CREDIT = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
 
-/** Esri pide que su nombre aparezca junto al de quienes aportan las imágenes. */
+/** Esri asks for its name to appear next to those of the imagery providers. */
 const creditEsri = (sources: StyleSpecification['sources']) =>
   Object.fromEntries(
     Object.entries(sources).map(([id, source]) => {
@@ -39,7 +39,7 @@ const creditEsri = (sources: StyleSpecification['sources']) =>
     }),
   ) as StyleSpecification['sources'];
 
-/** `lines` dice si las celdas y rótulos deben ser claros para leerse encima. */
+/** `lines` tells whether cells and labels must be light to be readable on top. */
 function basemapStyle(s: Settings): { style: string | StyleSpecification; lines: 'light' | 'dark' } {
   const id = s.basemap === 'auto' ? (isDark(s.theme) ? 'dark' : 'light') : s.basemap;
   switch (id) {
@@ -89,20 +89,20 @@ const polygon = (key: string, properties: GeoJSON.GeoJsonProperties): GeoJSON.Fe
   properties,
 });
 
-/** Color de las celdas a las que les falta poco para otro gimnasio. */
+/** Colour of the cells that are close to another gym. */
 const HEAT: ExpressionSpecification = ['match', ['get', 'heat'], 2, '#d9544d', '#f0a81c'];
 const poiSize = (k: number): ExpressionSpecification => ['match', ['get', 'type'], 'gym', k * 1.15, 'stop', k, 'powerspot', k * 0.75, k * 0.55];
 
 export const POI_COLORS: Record<PoiType, string> = { stop: '#1677d2', gym: '#d63b2f', powerspot: '#b02a9c', wayspot: '#6b7780' };
 
-/** Los existentes son rombos y los candidatos círculos: se distinguen sin depender del color. */
+/** Existing POIs are diamonds and candidates are circles: told apart without relying on colour. */
 function diamond(color: string): ImageData {
   const size = 88;
   const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size });
   const g = canvas.getContext('2d')!;
   g.translate(size / 2, size / 2);
   g.rotate(Math.PI / 4);
-  // Borde oscuro por fuera del blanco: así resalta igual sobre un mapa claro que sobre el satélite.
+  // Dark edge outside the white one: it stands out on a light map as much as on satellite.
   for (const [fill, r] of [['#0c1f1c', 30], ['#fff', 27], [color, 20]] as const) {
     g.fillStyle = fill;
     g.fillRect(-r, -r, 2 * r, 2 * r);
@@ -121,18 +121,18 @@ export class MapView {
   readonly map: MapLibre;
   private readonly data = new Map<SourceId, Data>(SOURCES.map((s) => [s, collection([])]));
   private lines: 'light' | 'dark' = 'dark';
-  /** El mapa base actual depende de una clave que puede fallar. */
+  /** The current basemap depends on a key that may fail. */
   private keyed = false;
 
   constructor(settings: Settings, start: Start, onMove: () => void, onHit: (hit: Hit) => void, onBasemapDenied: () => void) {
     this.map = new MapLibre({
       container: 'map',
       ...start,
-      hash: 'mapa',
+      hash: 'map',
       maxZoom: 20,
       dragRotate: false,
       pitchWithRotate: false,
-      attributionControl: { compact: true, customAttribution: t('Candidatos © colaboradores de OpenStreetMap') },
+      attributionControl: { compact: true, customAttribution: t('Candidates © OpenStreetMap contributors') },
     });
     this.map.touchZoomRotate.disableRotation();
     this.map.addControl(new NavigationControl({ showCompass: false }), 'top-right');
@@ -143,7 +143,7 @@ export class MapView {
     this.map.addControl(new ScaleControl(), 'bottom-right');
     this.map.on('style.load', () => this.addLayers());
     this.map.on('moveend', onMove);
-    // Clave caducada, sin cupo o usada desde otro dominio: se vuelve al mapa normal.
+    // Key expired, out of quota or used from another domain: back to the normal map.
     this.map.on('error', ({ error }) => {
       const { status, url } = error as Error & { status?: number; url?: string };
       if (this.keyed && status && [401, 403, 429].includes(status) && /arcgis\.com|cartocdn\.com/.test(url ?? '')) {
@@ -188,7 +188,7 @@ export class MapView {
     this.keyed = settings.basemap === 'satellite' || settings.basemap === 'voyager';
     this.map.setStyle(style, {
       diff: false,
-      // Los rótulos de la app necesitan esta fuente, que el estilo de Esri no garantiza.
+      // The app's labels need this font, which the Esri style does not guarantee.
       transformStyle: (_, next) => (settings.basemap === 'satellite' ? { ...next, glyphs: GLYPHS, sources: creditEsri(next.sources) } : next),
     });
   }
@@ -209,7 +209,7 @@ export class MapView {
       'l14',
       l14.map((s) => {
         const known = s.reviewed || s.count > 0;
-        // Rojo si falta uno para el siguiente gimnasio y ámbar si faltan dos o tres.
+        // Red if one is missing for the next gym, amber if two or three are.
         const heat = !known || !s.missing || s.missing > 3 ? 0 : s.missing === 1 ? 2 : 1;
         return polygon(s.l14, { heat });
       }),
@@ -218,14 +218,14 @@ export class MapView {
       'l14-label',
       l14.map((s) => {
         const text = !s.missing
-          ? t('{n} · completa', { n: s.count })
+          ? t('{n} · full', { n: s.count })
           : !s.reviewed
             ? s.count
-              ? t('{n} · sin revisar', { n: s.count })
-              : t('sin revisar')
+              ? t('{n} · not reviewed', { n: s.count })
+              : t('not reviewed')
             : s.missing === 1
-              ? t('{n} · falta 1', { n: s.count })
-              : t('{n} · faltan {m}', { n: s.count, m: s.missing });
+              ? t('{n} · 1 more', { n: s.count })
+              : t('{n} · {m} more', { n: s.count, m: s.missing });
         return point(cellCenter(parseKey(s.l14)), { text, reviewed: s.reviewed });
       }),
     );
@@ -243,7 +243,7 @@ export class MapView {
           id: c.id,
           title: c.title,
           level: c.verdict.level,
-          rank: { alta: 3, media: 2, baja: 1, no: 0 }[c.verdict.level],
+          rank: { high: 3, medium: 2, low: 1, no: 0 }[c.verdict.level],
           mark: marks.get(c.id) ?? '',
           blocked: isOccupied(c.l17),
         }),
@@ -258,7 +258,7 @@ export class MapView {
     );
   }
 
-  /** Una línea entre paradas y su número encima de cada una. */
+  /** A line between stops, with their number on top of each one. */
   drawRoute(stops: Stop[]): void {
     const path: GeoJSON.Feature = {
       type: 'Feature',
@@ -308,7 +308,7 @@ export class MapView {
       source: 'l14',
       filter: ['>', ['get', 'heat'], 0],
       layout: { 'line-join': 'round' },
-      // Por dentro del borde, para que dos celdas vecinas no se pisen el color.
+      // Inside the edge, so that two neighbouring cells do not cover each other's colour.
       paint: {
         'line-color': HEAT,
         'line-width': ['interpolate', ['linear'], ['zoom'], 12, 2, 17, 6],
@@ -328,19 +328,19 @@ export class MapView {
       source: 'candidates',
       layout: { 'circle-sort-key': ['get', 'rank'] },
       paint: {
-        'circle-color': ['match', ['get', 'level'], 'alta', '#0b8f6a', 'media', '#e08a00', 'no', '#b8483f', '#7b8a94'],
+        'circle-color': ['match', ['get', 'level'], 'high', '#0b8f6a', 'medium', '#e08a00', 'no', '#b8483f', '#7b8a94'],
         'circle-radius': [
           'interpolate',
           ['linear'],
           ['zoom'],
           14,
-          ['match', ['get', 'level'], 'alta', 4, 'media', 3, 2],
+          ['match', ['get', 'level'], 'high', 4, 'medium', 3, 2],
           18,
-          ['match', ['get', 'level'], 'alta', 10, 'media', 8.5, 6.5],
+          ['match', ['get', 'level'], 'high', 10, 'medium', 8.5, 6.5],
         ],
-        'circle-stroke-color': ['match', ['get', 'mark'], 'pendiente', '#ffc145', 'propuesto', '#1677d2', '#ffffff'],
+        'circle-stroke-color': ['match', ['get', 'mark'], 'pending', '#ffc145', 'proposed', '#1677d2', '#ffffff'],
         'circle-stroke-width': ['case', ['!=', ['get', 'mark'], ''], 3.5, 1.2],
-        'circle-opacity': ['case', ['any', ['get', 'blocked'], ['==', ['get', 'mark'], 'descartado']], 0.35, 1],
+        'circle-opacity': ['case', ['any', ['get', 'blocked'], ['==', ['get', 'mark'], 'discarded']], 0.35, 1],
       },
     });
     m.addLayer({
@@ -349,7 +349,7 @@ export class MapView {
       source: 'pois',
       layout: {
         'icon-image': ['concat', 'poi-', ['get', 'type']],
-        // Lo que sale en el juego, más grande y por encima de los Wayspots que no salen.
+        // What appears in the game is bigger and above the Wayspots that do not.
         'icon-size': ['interpolate', ['linear'], ['zoom'], 13, poiSize(0.6), 15, poiSize(1.1), 17, poiSize(1.5)],
         'symbol-sort-key': ['match', ['get', 'type'], 'gym', 3, 'stop', 2, 'powerspot', 1, 0],
         'icon-allow-overlap': true,

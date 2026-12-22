@@ -1,3 +1,4 @@
+import { upgradeHash } from './legacy';
 import './style.css';
 import { gymReachable, matches, score, summarize, toCandidate, type Candidate, type CellSummary, type Filters } from './analysis';
 import { listenForCapture } from './bridge';
@@ -5,7 +6,7 @@ import { getLang, LANGS, setLang, t, type Lang } from './i18n';
 import { BASEMAPS, isDark, loadSettings, onSystemTheme, saveSettings, THEMES, type BasemapId, type Theme } from './settings';
 import { CATEGORIES, LEVELS, type Category, type Level } from './classify';
 import { h, link } from './dom';
-import { parseFile, reviewedCells, SCRIPT_VERSION } from './importer';
+import { isOldScript, parseFile, reviewedCells, SCRIPT_VERSION } from './importer';
 import { MapView, POI_COLORS, type Hit } from './map';
 import { firstVisit, saveView, startView } from './start';
 import { PlaceLoader, type LoaderState } from './overpass';
@@ -15,7 +16,7 @@ import { gymsFor, POWERSPOT_MIN_M, toNextGym } from './rules';
 import { cellCenter, cellKey, cellToken, cover, parseKey, type LatLng } from './s2';
 import { isManual, KEY as DATA_KEY, l14Of, l17Of, MARKS, occupies, POI_TYPES, Store, type Mark, type Poi, type PoiType } from './store';
 
-type Tab = 'candidatos' | 'celdas' | 'ruta' | 'datos';
+type Tab = 'candidates' | 'cells' | 'favourites' | 'load';
 type Detail = { kind: 'candidate' | 'poi' | 'stop'; id: string } | { kind: 'cell'; l17: string; at: LatLng };
 
 const MIN_LOAD_ZOOM = 14;
@@ -30,20 +31,20 @@ const settings = loadSettings();
 setLang(settings.lang);
 applyTheme();
 
-// Antes de crear el mapa, que también escribe en la dirección.
-const incoming = new URLSearchParams(location.hash.slice(1)).get('ruta');
+// Before creating the map, which also writes to the URL.
+const incoming = new URLSearchParams(location.hash.slice(1)).get('route');
 
 const candidates = new Map<string, Candidate>();
 const filters: Filters = {
-  levels: new Set<Level>(['alta', 'media', 'baja']),
+  levels: new Set<Level>(['high', 'medium', 'low']),
   categories: new Set<Category>(),
   onlyFree: false,
   onlyGym: false,
   text: '',
 };
-/** Tipos de POI existente que no se quieren ver en el mapa. Siguen contando para los gimnasios. */
+/** Existing POI types hidden from the map. They still count towards gyms. */
 const hiddenPois = new Set<PoiType>();
-let tab: Tab = 'candidatos';
+let tab: Tab = 'candidates';
 let detail: Detail | undefined;
 let loader: LoaderState = { pending: 0, failed: 0 };
 let flashing: string | undefined;
@@ -51,10 +52,10 @@ let flashing: string | undefined;
 const store = new Store(
   localStorage,
   () => refresh(),
-  () => flash(t('No queda espacio en el navegador. Exporta tus datos para no perderlos.')),
+  () => flash(t('The browser is out of space. Export your data so you do not lose it.')),
 );
 const view = new MapView(settings, startView(store.pois.values()), onMove, onHit, () => {
-  flash(t('Esa capa no está disponible ahora. Se usa la normal.'));
+  flash(t('That layer is unavailable right now. Using the standard one.'));
   change({ basemap: 'auto' });
 });
 const places = new PlaceLoader(
@@ -86,7 +87,7 @@ function onMove(): void {
 }
 
 let scheduled = false;
-/** Agrupa las actualizaciones: durante la carga llegan muchas seguidas. */
+/** Groups updates: many arrive in a row while loading. */
 function refresh(): void {
   if (scheduled) return;
   scheduled = true;
@@ -117,7 +118,7 @@ function draw(): void {
   const shown = view.zoom < 13 ? [] : [...candidates.values()].filter((c) => near(c) && matches(c, filters, store));
   view.drawCandidates(shown, store.marks, (k) => store.isOccupied(k));
   view.drawPois(view.zoom < 11.5 ? [] : [...store.pois.values()].filter((p) => near(p) && !hiddenPois.has(shownType(p))));
-  view.drawRoute(store.stops('pendiente'));
+  view.drawRoute(store.stops('pending'));
   visible = shown.filter((c) => c.lat >= b.south && c.lat <= b.north && c.lng >= b.west && c.lng <= b.east);
 }
 
@@ -125,10 +126,10 @@ function renderNotice(): void {
   const button = (text: string, run: () => void) => h('button', { type: 'button', onclick: run }, text);
   let body: (Node | string)[] = [];
   if (flashing) body = [flashing];
-  else if (view.zoom < MIN_LOAD_ZOOM) body = [t('Acércate para buscar candidatos')];
-  else if (loader.pending) body = [t('Buscando candidatos en OpenStreetMap ({n})', { n: loader.pending })];
+  else if (view.zoom < MIN_LOAD_ZOOM) body = [t('Zoom in to search for candidates')];
+  else if (loader.pending) body = [t('Searching OpenStreetMap for candidates ({n})', { n: loader.pending })];
   else if (loader.failed)
-    body = [t('OpenStreetMap no ha respondido en parte del mapa.'), button(t('Reintentar'), () => places.retry(view.bounds))];
+    body = [t('OpenStreetMap did not respond for part of the map.'), button(t('Retry'), () => places.retry(view.bounds))];
   notice.replaceChildren(...body);
   notice.hidden = !body.length;
 }
@@ -155,7 +156,7 @@ function open(d: Detail | undefined, move = true): void {
   if (d?.kind === 'candidate') at = candidates.get(d.id);
   if (d?.kind === 'poi') at = store.pois.get(d.id);
   if (d?.kind === 'stop') at = stopOf(d.id);
-  if (d?.kind === 'stop') tab = 'ruta';
+  if (d?.kind === 'stop') tab = 'favourites';
   view.select(d?.kind === 'cell' ? d.l17 : at && l17Of(at), at);
   if (at && move) view.goTo(at);
   if (d && panel.dataset.size === 'peek') panel.dataset.size = 'half';
@@ -170,7 +171,7 @@ function render(): void {
   const c = detail?.kind === 'candidate' ? candidates.get(detail.id) : undefined;
   const p = detail?.kind === 'poi' ? store.pois.get(detail.id) : undefined;
   const focused = document.activeElement?.id;
-  // Repintar bajo el dedo cierra el teclado y los desplegables, así que se conserva su estado.
+  // Repainting under the finger closes the keyboard and the disclosures, so their state is kept.
   const opened = [...content.querySelectorAll('details[open]')].map((d) => d.id);
   const scroll = content.scrollTop;
   const s = detail?.kind === 'stop' ? stopOf(detail.id) : undefined;
@@ -179,7 +180,7 @@ function render(): void {
   else if (p) body = poiDetail(p);
   else if (s) body = routeView.detail(s);
   else if (detail?.kind === 'cell') body = cellDetail(detail.l17, detail.at);
-  else body = [tabs(), ...{ candidatos: candidatesTab, celdas: cellsTab, ruta: routeView.tab, datos: dataTab }[tab]()];
+  else body = [tabs(), ...{ candidates: candidatesTab, cells: cellsTab, favourites: routeView.tab, load: dataTab }[tab]()];
 
   const next = body.map((e) => e.outerHTML).join('');
   if (next === lastBody) return;
@@ -197,7 +198,7 @@ function render(): void {
 }
 
 function tabs(): HTMLElement {
-  const names: Record<Tab, string> = { candidatos: t('Candidatos'), celdas: t('Celdas'), ruta: t('Favoritos'), datos: t('Cargar POIs') };
+  const names: Record<Tab, string> = { candidates: t('Candidates'), cells: t('Cells'), favourites: t('Favourites'), load: t('Load POIs') };
   return h(
     'div',
     { class: 'tabs', role: 'tablist' },
@@ -230,12 +231,12 @@ const check = (id: string, text: string, on: boolean, change: () => void) =>
   h('label', { class: 'check' }, h('input', { id, type: 'checkbox', checked: on, onchange: change }), text);
 
 const shownType = (p: Poi): PoiType => (p.absent ? 'wayspot' : p.type);
-const POI_CHIPS: Record<PoiType, string> = { stop: 'Poképaradas', gym: 'Gimnasios', powerspot: 'Nodos', wayspot: 'Fuera del juego' };
+const POI_CHIPS: Record<PoiType, string> = { stop: 'PokéStops', gym: 'Gyms', powerspot: 'Power Spots', wayspot: 'Out of the game' };
 
 let lastShow = '';
-/** Encima del mapa y siempre a mano: qué POIs existentes y qué candidatos se ven. */
+/** On top of the map and always at hand: which existing POIs and candidates are shown. */
 function renderShow(): void {
-  const total: Record<Level, number> = { alta: 0, media: 0, baja: 0, no: 0 };
+  const total: Record<Level, number> = { high: 0, medium: 0, low: 0, no: 0 };
   const b = view.bounds;
   const any: Filters = { ...filters, levels: new Set(Object.keys(LEVELS) as Level[]) };
   for (const c of candidates.values()) {
@@ -277,8 +278,8 @@ function candidatesTab(): HTMLElement[] {
     id: 'filter',
     class: 'field',
     type: 'search',
-    placeholder: t('Filtrar por nombre o tipo'),
-    'aria-label': t('Filtrar por nombre o tipo'),
+    placeholder: t('Filter by name or type'),
+    'aria-label': t('Filter by name or type'),
     value: filters.text,
     oninput: (e) => {
       filters.text = (e.target as HTMLInputElement).value.trim();
@@ -290,12 +291,12 @@ function candidatesTab(): HTMLElement[] {
     h(
       'details',
       { id: 'more' },
-      h('summary', {}, filters.categories.size || filters.onlyFree || filters.onlyGym ? t('Más filtros (activos)') : t('Más filtros')),
-      check('only-free', t('Solo en celdas L17 libres'), filters.onlyFree, () => {
+      h('summary', {}, filters.categories.size || filters.onlyFree || filters.onlyGym ? t('More filters (active)') : t('More filters')),
+      check('only-free', t('Only in free L17 cells'), filters.onlyFree, () => {
         filters.onlyFree = !filters.onlyFree;
         refresh();
       }),
-      check('only-gym', t('Solo los que completarían un gimnasio'), filters.onlyGym, () => {
+      check('only-gym', t('Only those that would complete a gym'), filters.onlyGym, () => {
         filters.onlyGym = !filters.onlyGym;
         refresh();
       }),
@@ -322,21 +323,21 @@ function candidatesTab(): HTMLElement[] {
       ? h('ul', { class: 'list' }, ...sorted.slice(0, LIST_MAX).map((c) => h('li', {}, candidateRow(c))))
       : h('p', { class: 'soft' }, emptyText()),
     ...(sorted.length > LIST_MAX
-      ? [h('p', { class: 'soft small' }, t('Se listan {n} de {m}. En el mapa están todos: acércate o filtra.', { n: LIST_MAX, m: sorted.length }))]
+      ? [h('p', { class: 'soft small' }, t('Listing {n} of {m}. The map shows them all: zoom in or filter.', { n: LIST_MAX, m: sorted.length }))]
       : []),
   ];
 }
 
 function emptyText(): string {
-  if (view.zoom < MIN_LOAD_ZOOM) return t('Acércate en el mapa para ver los candidatos de la zona.');
-  if (loader.pending) return t('Buscando candidatos en esta zona.');
-  return t('No hay candidatos aquí con estos filtros. Mueve el mapa o activa más tipos.');
+  if (view.zoom < MIN_LOAD_ZOOM) return t('Zoom in on the map to see the candidates in this area.');
+  if (loader.pending) return t('Searching for candidates in this area.');
+  return t('No candidates here with these filters. Move the map or turn on more types.');
 }
 
 function cellStatus(l17: string): string {
-  if (store.isOccupied(l17)) return t('celda ocupada');
-  if (!store.reviewed.has(l14Of(l17))) return t('celda sin revisar');
-  return toNextGym(store.count(l14Of(l17))) === 1 ? t('daría gimnasio') : t('celda libre');
+  if (store.isOccupied(l17)) return t('cell taken');
+  if (!store.reviewed.has(l14Of(l17))) return t('cell not reviewed');
+  return toNextGym(store.count(l14Of(l17))) === 1 ? t('would add a gym') : t('free cell');
 }
 
 function candidateRow(c: Candidate): HTMLElement {
@@ -360,9 +361,9 @@ function cellsTab(): HTMLElement[] {
         a.missing - b.missing ||
         b.freeWithCandidates - a.freeWithCandidates,
     );
-  if (!useful.length) return [h('p', { class: 'soft' }, t('Acércate en el mapa para ver las celdas de la zona.'))];
+  if (!useful.length) return [h('p', { class: 'soft' }, t('Zoom in on the map to see the cells in this area.'))];
   return [
-    h('p', { class: 'soft small' }, t('Celdas L14 en pantalla, primero las que tienen más cerca un gimnasio.')),
+    h('p', { class: 'soft small' }, t('L14 cells on screen, closest to a new gym first.')),
     h(
       'ul',
       { class: 'list' },
@@ -380,9 +381,9 @@ function cellsTab(): HTMLElement[] {
                 open({ kind: 'cell', l17: l17Of(center), at: center }, false);
               },
             },
-            h('span', { class: `dot ${gymReachable(s) ? 'media' : ''}` }),
-            h('span', { class: 'name' }, s.reviewed ? missingText(s.missing) : t('Sin revisar, {n} paradas anotadas', { n: s.count })),
-            h('span', { class: 'meta' }, t('{n} huecos con candidatos buenos o posibles', { n: s.freeWithCandidates })),
+            h('span', { class: `dot ${gymReachable(s) ? 'medium' : ''}` }),
+            h('span', { class: 'name' }, s.reviewed ? missingText(s.missing) : t('Not reviewed, {n} stops recorded', { n: s.count })),
+            h('span', { class: 'meta' }, t('{n} free cells with good or possible candidates', { n: s.freeWithCandidates })),
           ),
         );
       }),
@@ -391,37 +392,37 @@ function cellsTab(): HTMLElement[] {
 }
 
 const missingText = (n: number) =>
-  n === 0 ? t('Ya tiene los tres gimnasios posibles') : n === 1 ? t('Falta 1 para otro gimnasio') : t('Faltan {n} para otro gimnasio', { n });
+  n === 0 ? t('It already has all three possible gyms') : n === 1 ? t('1 more for another gym') : t('{n} more for another gym', { n });
 
-const back = () => h('button', { type: 'button', class: 'back', onclick: () => open(undefined) }, t('← Volver'));
+const back = () => h('button', { type: 'button', class: 'back', onclick: () => open(undefined) }, t('← Back'));
 
-/** Qué pasaría en Pokémon GO si aquí se aceptara un Wayspot. */
+/** What would happen in Pokémon GO if a Wayspot were accepted here. */
 function outcome(at: LatLng, l17: string): HTMLElement {
   const l14 = l14Of(l17);
   const n = store.count(l14);
   const near = store.nearest(at, occupies);
-  const nearText = near ? t('La parada o gimnasio más cercano es «{name}», a {m} m.', { name: near.poi.title, m: Math.round(near.meters) }) : '';
+  const nearText = near ? t('The nearest stop or gym is “{name}”, {m} m away.', { name: near.poi.title, m: Math.round(near.meters) }) : '';
   if (store.isOccupied(l17)) {
     const spot =
       near && near.meters < POWERSPOT_MIN_M
-        ? t('Tampoco parece apto para nodo energético, que necesita unos {m} m de separación.', { m: POWERSPOT_MIN_M })
-        : t('Podría salir como nodo energético, aunque eso lo decide el juego.');
-    return h('div', { class: 'fact' }, h('strong', {}, t('La celda L17 ya está ocupada')), h('p', {}, `${t('No daría poképarada.')} ${spot} ${nearText}`));
+        ? t('It does not look suitable for a Power Spot either, which needs about {m} m of separation.', { m: POWERSPOT_MIN_M })
+        : t('It could appear as a Power Spot, but the game decides that.');
+    return h('div', { class: 'fact' }, h('strong', {}, t('The L17 cell is already taken')), h('p', {}, `${t('It would not become a PokéStop.')} ${spot} ${nearText}`));
   }
   if (!store.reviewed.has(l14)) {
     return h(
       'div',
       { class: 'fact' },
-      h('strong', {}, t('Celda sin revisar')),
-      h('p', {}, `${t('No consta ninguna parada en esta celda L17, pero aún no has cargado los POIs de la zona.')} ${nearText}`),
+      h('strong', {}, t('Cell not reviewed')),
+      h('p', {}, `${t('There is no recorded stop in this L17 cell, but you have not loaded the POIs in this area yet.')} ${nearText}`),
     );
   }
   const gym = gymsFor(n + 1) > gymsFor(n);
   return h(
     'div',
     { class: gym ? 'fact gym' : 'fact good' },
-    h('strong', {}, gym ? t('Daría poképarada y un gimnasio nuevo') : t('Daría una poképarada')),
-    h('p', {}, `${t('La celda L14 pasaría de {n} a {m}.', { n, m: n + 1 })} ${gym ? '' : missingText(toNextGym(n + 1)) + '.'} ${nearText}`),
+    h('strong', {}, gym ? t('Would add a PokéStop and a new gym') : t('Would add a PokéStop')),
+    h('p', {}, `${t('The L14 cell would go from {n} to {m}.', { n, m: n + 1 })} ${gym ? '' : missingText(toNextGym(n + 1)) + '.'} ${nearText}`),
   );
 }
 
@@ -430,7 +431,7 @@ function goActions(p: LatLng): HTMLElement {
   return h(
     'div',
     { class: 'actions' },
-    Object.assign(link(`https://www.google.com/maps/dir/?api=1&destination=${q}`, t('Cómo llegar')), { className: 'main' }),
+    Object.assign(link(`https://www.google.com/maps/dir/?api=1&destination=${q}`, t('Directions')), { className: 'main' }),
     link(`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${q}`, 'Street View'),
     link(`https://www.google.com/maps/search/?api=1&query=${q}`, 'Google Maps'),
     link(`https://wayfarer.scopely.com/mapview?lat=${p.lat.toFixed(6)}&lng=${p.lng.toFixed(6)}&z=17`, 'Wayfarer'),
@@ -446,7 +447,7 @@ function candidateDetail(c: Candidate): HTMLElement[] {
     h('p', { class: 'soft' }, h('span', { class: `dot ${c.verdict.level}` }), ` ${t(c.verdict.label)}, ${t(LEVELS[c.verdict.level].one)}`),
     h('p', {}, t(c.verdict.why)),
     ...(duplicate && duplicate.meters < 20
-      ? [h('div', { class: 'fact' }, h('strong', {}, t('Puede ser un duplicado')), h('p', {}, t('«{name}» está a {m} m.', { name: duplicate.poi.title, m: Math.round(duplicate.meters) })))]
+      ? [h('div', { class: 'fact' }, h('strong', {}, t('Possible duplicate')), h('p', {}, t('“{name}” is {m} m away.', { name: duplicate.poi.title, m: Math.round(duplicate.meters) })))]
       : []),
     outcome(c, c.l17),
     goActions(c),
@@ -462,41 +463,41 @@ function candidateDetail(c: Candidate): HTMLElement[] {
       ),
     ),
     ...(stopOf(c.id)
-      ? [h('div', { class: 'actions' }, h('button', { type: 'button', id: 'propose', class: 'main', onclick: () => open({ kind: 'stop', id: c.id }) }, t('Proponer en Wayfarer')))]
+      ? [h('div', { class: 'actions' }, h('button', { type: 'button', id: 'propose', class: 'main', onclick: () => open({ kind: 'stop', id: c.id }) }, t('Submit to Wayfarer')))]
       : []),
     h(
       'details',
       { id: 'tags' },
-      h('summary', {}, t('Datos de OpenStreetMap')),
+      h('summary', {}, t('OpenStreetMap data')),
       h('dl', {}, ...Object.entries(c.tags).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
-      link(`https://www.openstreetmap.org/${c.id}`, t('Ver en OpenStreetMap')),
+      link(`https://www.openstreetmap.org/${c.id}`, t('View on OpenStreetMap')),
     ),
-    h('button', { type: 'button', class: 'back', onclick: () => open({ kind: 'cell', l17: c.l17, at: c }, false) }, t('Ver su celda →')),
+    h('button', { type: 'button', class: 'back', onclick: () => open({ kind: 'cell', l17: c.l17, at: c }, false) }, t('View its cell →')),
   ];
 }
 
 const isInactive = (p: Poi) => p.type === 'wayspot' && /(STOP|GYM) INACTIVE/.test(p.game ?? '');
-const poiType = (p: Poi) => (p.absent ? `${t(POI_TYPES[p.type])}, ${t('no está en el juego')}` : t(POI_TYPES[p.type]));
+const poiType = (p: Poi) => (p.absent ? `${t(POI_TYPES[p.type])}, ${t('not in the game')}` : t(POI_TYPES[p.type]));
 
 function poiDetail(p: Poi): HTMLElement[] {
   return [
     back(),
     h('h2', {}, p.title),
     h('p', { class: 'soft' }, poiType(p)),
-    ...(p.game ? [h('p', { class: 'soft small' }, t('Dato de Wayfarer: {game}', { game: p.game }))] : []),
+    ...(p.game ? [h('p', { class: 'soft small' }, t('Wayfarer data: {game}', { game: p.game }))] : []),
     ...(isInactive(p)
-      ? [h('div', { class: 'fact' }, h('p', {}, t('Wayfarer la da como inactiva en Pokémon GO, así que ya no cuenta para los gimnasios.')))]
+      ? [h('div', { class: 'fact' }, h('p', {}, t('Wayfarer lists it as inactive in Pokémon GO, so it no longer counts towards gyms.')))]
       : []),
     ...(p.game === undefined && !isManual(p) && occupies(p)
-      ? [h('p', { class: 'soft small' }, t('No se sabe si está activa: se cargó con un script antiguo. En «Cargar POIs» tienes el nuevo.'))]
+      ? [h('p', { class: 'soft small' }, t('It is not known whether it is active: it was loaded with an old script. The new one is in “Load POIs”.'))]
       : []),
     goActions(p),
     h(
       'div',
       { class: 'actions' },
-      h('button', { type: 'button', onclick: () => open({ kind: 'cell', l17: l17Of(p), at: p }, false) }, t('Ver su celda')),
+      h('button', { type: 'button', onclick: () => open({ kind: 'cell', l17: l17Of(p), at: p }, false) }, t('View its cell')),
       ...(p.type === 'stop' || p.type === 'gym'
-        ? [h('button', { type: 'button', id: 'absent', 'aria-pressed': String(!!p.absent), onclick: () => store.toggleAbsent(p.id) }, t('No está en el juego'))]
+        ? [h('button', { type: 'button', id: 'absent', 'aria-pressed': String(!!p.absent), onclick: () => store.toggleAbsent(p.id) }, t('Not in the game'))]
         : []),
       h(
         'button',
@@ -507,7 +508,7 @@ function poiDetail(p: Poi): HTMLElement[] {
             open(undefined);
           },
         },
-        t('Quitar este POI'),
+        t('Remove this POI'),
       ),
     ),
   ];
@@ -521,26 +522,26 @@ function cellDetail(l17: string, at: LatLng): HTMLElement[] {
   const pois = store.poisIn(l17);
   const byHand = store.occupied.has(l17);
   const locked = pois.some(occupies);
-  const name = h('input', { id: 'poi-name', class: 'field', placeholder: t('Nombre del POI'), 'aria-label': t('Nombre del POI') }) as HTMLInputElement;
+  const name = h('input', { id: 'poi-name', class: 'field', placeholder: t('POI name'), 'aria-label': t('POI name') }) as HTMLInputElement;
   const add = (type: PoiType) => {
     store.addPois([{ id: `manual-${Date.now()}`, title: name.value.trim() || t(POI_TYPES[type]), lat: at.lat, lng: at.lng, type }]);
-    flash(t('POI añadido.'));
+    flash(t('POI added.'));
   };
   return [
     back(),
-    h('h2', {}, n === 1 ? t('Celda L14 con 1 parada o gimnasio') : t('Celda L14 con {n} paradas y gimnasios', { n })),
-    h('p', {}, reviewed ? missingText(toNextGym(n)) + '.' : t('Aún sin revisar: puede haber paradas que no estén anotadas aquí.')),
+    h('h2', {}, n === 1 ? t('L14 cell with 1 stop or gym') : t('L14 cell with {n} stops and gyms', { n })),
+    h('p', {}, reviewed ? missingText(toNextGym(n)) + '.' : t('Not reviewed yet: there may be stops that are not recorded here.')),
     h(
       'div',
       { class: 'actions' },
       h(
         'button',
         { type: 'button', id: 'review', 'aria-pressed': String(reviewed), onclick: () => store.toggleReviewed(l14) },
-        reviewed ? t('Revisada') : t('Marcar L14 como revisada'),
+        reviewed ? t('Reviewed') : t('Mark L14 as reviewed'),
       ),
     ),
     ...(n ? [countedList(l14)] : []),
-    h('h3', {}, t('Celda L17 seleccionada')),
+    h('h3', {}, t('Selected L17 cell')),
     outcome(at, l17),
     ...(locked
       ? []
@@ -548,17 +549,17 @@ function cellDetail(l17: string, at: LatLng): HTMLElement[] {
           h(
             'div',
             { class: 'actions' },
-            h('button', { type: 'button', id: 'occupy', 'aria-pressed': String(byHand), onclick: () => store.toggleOccupied(l17) }, byHand ? t('Marcada como ocupada') : t('Marcar como ocupada')),
+            h('button', { type: 'button', id: 'occupy', 'aria-pressed': String(byHand), onclick: () => store.toggleOccupied(l17) }, byHand ? t('Marked as taken') : t('Mark as taken')),
           ),
         ]),
     ...(pois.length ? [h('ul', { class: 'list' }, ...pois.map((p) => h('li', {}, poiRow(p))))] : []),
     ...(here.length
-      ? [h('h3', {}, t('Candidatos en esta celda')), h('ul', { class: 'list' }, ...here.slice(0, 40).map((c) => h('li', {}, candidateRow(c))))]
+      ? [h('h3', {}, t('Candidates in this cell')), h('ul', { class: 'list' }, ...here.slice(0, 40).map((c) => h('li', {}, candidateRow(c))))]
       : []),
     h(
       'details',
       { id: 'add-poi' },
-      h('summary', {}, t('Añadir un POI existente en este punto')),
+      h('summary', {}, t('Add an existing POI at this point')),
       name,
       h(
         'div',
@@ -566,27 +567,27 @@ function cellDetail(l17: string, at: LatLng): HTMLElement[] {
         ...(Object.keys(POI_TYPES) as PoiType[]).map((k) => h('button', { type: 'button', onclick: () => add(k) }, t(POI_TYPES[k]))),
       ),
     ),
-    h('div', { class: 'actions' }, h('button', { type: 'button', id: 'add-stop', onclick: () => addStop(at) }, t('Añadir este punto a favoritos'))),
+    h('div', { class: 'actions' }, h('button', { type: 'button', id: 'add-stop', onclick: () => addStop(at) }, t('Add this spot to favourites'))),
     goActions(at),
     h('p', { class: 'soft small' }, `S2 L17 ${cellToken(parseKey(l17))}, L14 ${cellToken(parseKey(l14))}`),
   ];
 }
 
-/** Qué suma en la celda, uno a uno, para poder localizar el que sobre. */
+/** What adds up in the cell, one by one, to find the one that should not. */
 function countedList(l14: string): HTMLElement {
   const { pois, byHand } = store.counted(l14);
   const gyms = pois.filter((p) => p.type === 'gym').length;
-  const parts = [t('poképaradas: {n}', { n: pois.length - gyms }), t('gimnasios: {n}', { n: gyms })];
-  if (byHand.length) parts.push(t('marcadas a mano: {n}', { n: byHand.length }));
+  const parts = [t('PokéStops: {n}', { n: pois.length - gyms }), t('gyms: {n}', { n: gyms })];
+  if (byHand.length) parts.push(t('marked by hand: {n}', { n: byHand.length }));
   const perCell = new Map<string, number>();
   for (const p of pois) perCell.set(l17Of(p), (perCell.get(l17Of(p)) ?? 0) + 1);
-  // Primero lo que más probablemente sobre: lo puesto a mano y lo que comparte celda.
+  // Most suspicious first: whatever was added by hand and whatever shares a cell.
   const doubt = (p: Poi) => Number(isManual(p)) * 2 + Number(perCell.get(l17Of(p))! > 1);
   const sorted = [...pois].sort((a, b) => doubt(b) - doubt(a) || a.title.localeCompare(b.title, getLang()));
   return h(
     'details',
     { id: 'counted' },
-    h('summary', {}, t('Qué se cuenta ({parts})', { parts: parts.join(', ') })),
+    h('summary', {}, t('What is counted ({parts})', { parts: parts.join(', ') })),
     h(
       'ul',
       { class: 'list' },
@@ -599,21 +600,21 @@ function countedList(l14: string): HTMLElement {
             'button',
             { type: 'button', onclick: () => { view.goTo(at); open({ kind: 'cell', l17: k, at }, false); } },
             h('span', {}, '▢'),
-            h('span', { class: 'name' }, t('Celda marcada a mano')),
-            h('span', { class: 'meta' }, t('Suma 1 sin ningún POI de Wayfarer')),
+            h('span', { class: 'name' }, t('Cell marked by hand')),
+            h('span', { class: 'meta' }, t('Adds 1 without any Wayfarer POI')),
           ),
         );
       }),
       ...sorted.map((p) =>
-        h('li', {}, poiRow(p, isManual(p) ? t('añadido a mano') : perCell.get(l17Of(p))! > 1 ? t('comparte celda L17') : undefined)),
+        h('li', {}, poiRow(p, isManual(p) ? t('added by hand') : perCell.get(l17Of(p))! > 1 ? t('shares its L17 cell') : undefined)),
       ),
     ),
   );
 }
 
 function addStop(at: LatLng): void {
-  const stop: Stop = { id: `punto/${at.lat.toFixed(6)},${at.lng.toFixed(6)}`, title: t('Punto nuevo'), lat: at.lat, lng: at.lng };
-  store.setMark(stop.id, 'pendiente', stop);
+  const stop: Stop = { id: `punto/${at.lat.toFixed(6)},${at.lng.toFixed(6)}`, title: t('New spot'), lat: at.lat, lng: at.lng };
+  store.setMark(stop.id, 'pending', stop);
   open({ kind: 'stop', id: stop.id }, false);
 }
 
@@ -626,7 +627,7 @@ const poiRow = (p: Poi, note?: string) =>
     h('span', { class: 'meta' }, [poiType(p), note].filter(Boolean).join(', ')),
   );
 
-const CAPTURE_KEY = 'poi-analyzer.captura';
+const CAPTURE_KEY = 'poi-analyzer.capture';
 interface CaptureLog {
   at: number;
   script?: string;
@@ -636,13 +637,13 @@ interface CaptureLog {
   inactive: number;
 }
 
-/** Qué llegó en la última captura y con qué script, para ver a simple vista si algo falla. */
+/** What the last capture brought and with which script, to spot problems at a glance. */
 function lastCapture(): HTMLElement[] {
   let log: CaptureLog | undefined;
   try {
     log = JSON.parse(localStorage.getItem(CAPTURE_KEY) ?? 'null') ?? undefined;
   } catch {
-    /* registro ilegible: no se enseña */
+    /* unreadable log: not shown */
   }
   if (!log) return [];
   const when = new Date(log.at).toLocaleString(getLang(), { dateStyle: 'short', timeStyle: 'short' });
@@ -650,59 +651,59 @@ function lastCapture(): HTMLElement[] {
     h(
       'div',
       { class: 'fact', id: 'last-capture' },
-      h('strong', {}, t('Última captura: {when}', { when })),
-      h('p', {}, t('POIs recibidos: {n}. Nuevos: {a}. Quitados: {r}. Inactivos en el juego: {i}.', { n: log.total, a: log.added, r: log.removed, i: log.inactive })),
-      h('p', {}, log.script === SCRIPT_VERSION ? t('Script {v}, al día.', { v: log.script }) : oldScript()),
+      h('strong', {}, t('Last capture: {when}', { when })),
+      h('p', {}, t('POIs received: {n}. New: {a}. Removed: {r}. Inactive in the game: {i}.', { n: log.total, a: log.added, r: log.removed, i: log.inactive })),
+      h('p', {}, log.script && !isOldScript(log.script) ? t('Script {v}, up to date.', { v: log.script }) : oldScript()),
     ),
   ];
 }
 
 const oldScript = () =>
-  t('Llegó de un script antiguo, que no distingue las paradas inactivas. Instala el {v}, borra en Tampermonkey los demás «POI Analyzer», recarga Wayfarer y vuelve a capturar.', { v: SCRIPT_VERSION });
+  t('It came from an old script, which cannot tell inactive stops apart. Install {v}, delete any other “POI Analyzer” in Tampermonkey, reload Wayfarer and capture again.', { v: SCRIPT_VERSION });
 
 function dataTab(): HTMLElement[] {
   const file = h('input', { type: 'file', accept: '.json,.geojson,.csv,.txt', hidden: true, onchange: () => void importFile(file.files?.[0]) }) as HTMLInputElement;
   return [
-    h('h2', {}, t('{n} POIs guardados', { n: store.pois.size })),
-    h('p', { class: 'soft' }, t('{n} celdas marcadas a mano y {m} celdas L14 revisadas. Todo se guarda solo en este navegador.', { n: store.occupied.size, m: store.reviewed.size })),
+    h('h2', {}, t('{n} POIs saved', { n: store.pois.size })),
+    h('p', { class: 'soft' }, t('{n} cells marked by hand and {m} L14 cells reviewed. Everything is stored only in this browser.', { n: store.occupied.size, m: store.reviewed.size })),
     ...lastCapture(),
-    h('h3', {}, t('Traerlos de Wayfarer')),
+    h('h3', {}, t('Bring them from Wayfarer')),
     h(
       'ol',
       {},
-      h('li', {}, t('Instala la extensión '), link('https://www.tampermonkey.net/', 'Tampermonkey'), t('. En móvil funciona con Firefox para Android.')),
-      h('li', {}, t('Instala el '), link(new URL(`wayfarer.user.js?v=${SCRIPT_VERSION}`, location.href.split('#')[0]).href, t('script de captura')), '.'),
-      h('li', {}, t('Abre el '), h('a', { href: wayfarerHere(), onclick: openWayfarer }, t('mapa de Wayfarer aquí')), t(' con tu sesión y recorre la zona de cerca.')),
-      h('li', {}, t('Los POIs llegan aquí solos mientras mueves ese mapa.')),
+      h('li', {}, t('Install the extension '), link('https://www.tampermonkey.net/', 'Tampermonkey'), t('. On mobile it works with Firefox for Android.')),
+      h('li', {}, t('Install the '), link(new URL(`wayfarer.user.js?v=${SCRIPT_VERSION}`, location.href.split('#')[0]).href, t('capture script')), '.'),
+      h('li', {}, t('Open the '), h('a', { href: wayfarerHere(), onclick: openWayfarer }, t('Wayfarer map here')), t(' while signed in, and pan around the area zoomed in.')),
+      h('li', {}, t('POIs arrive here on their own as you move that map.')),
     ),
     h(
       'p',
       { class: 'soft small' },
-      t('El script lee lo que Wayfarer ya te muestra y guarda los borradores que pidas. Tus cookies no salen de tu navegador. Aun así, las condiciones de Scopely prohíben extraer su contenido y automatizar su web, y podrían suspender tu cuenta.'),
+      t('The script reads what Wayfarer already shows you and saves the drafts you ask for. Your cookies never leave your browser. Even so, the Scopely terms forbid extracting its content and automating its site, and your account could be suspended.'),
     ),
-    h('h3', {}, t('Copia y traspaso')),
-    h('p', { class: 'soft' }, t('Exporta en el ordenador e importa en el móvil para llevarte los datos a la calle. También admite GeoJSON y CSV con columnas lat y lng.')),
+    h('h3', {}, t('Backup and transfer')),
+    h('p', { class: 'soft' }, t('Export on your computer and import on your phone to take the data with you. GeoJSON and CSV with lat and lng columns also work.')),
     h(
       'div',
       { class: 'actions' },
-      h('button', { type: 'button', onclick: () => file.click() }, t('Importar archivo')),
-      h('button', { type: 'button', onclick: () => void exportFile() }, t('Exportar mis datos')),
+      h('button', { type: 'button', onclick: () => file.click() }, t('Import file')),
+      h('button', { type: 'button', onclick: () => void exportFile() }, t('Export my data')),
       h(
         'button',
         {
           type: 'button',
           onclick: () => {
-            if (confirm(t('¿Borrar todos tus POIs, celdas y marcas de este navegador?'))) store.clear();
+            if (confirm(t('Delete all your POIs, cells and marks from this browser?'))) store.clear();
           },
         },
-        t('Borrar todo'),
+        t('Delete everything'),
       ),
     ),
     file,
   ];
 }
 
-/** Sin `noopener`: así el script puede pasar los POIs a esta pestaña sin que haya que pulsar nada. */
+/** Without `noopener`, so that the script can pass the POIs to this tab with no button to press. */
 function openWayfarer(e: Event): void {
   if (window.open(wayfarerHere(), 'poi-analyzer-wayfarer')) e.preventDefault();
 }
@@ -716,9 +717,9 @@ async function importFile(file: File | undefined): Promise<void> {
   if (!file) return;
   const data = parseFile(await file.text());
   const n = data.pois.length + data.occupied.length + data.reviewed.length + Object.keys(data.marks).length;
-  if (!n) return flash(t('No he encontrado POIs en ese archivo. Necesita coordenadas lat y lng.'));
+  if (!n) return flash(t('No POIs found in that file. It needs lat and lng coordinates.'));
   store.import(data);
-  flash(t('Importados {n} POIs.', { n: data.pois.length }));
+  flash(t('{n} POIs imported.', { n: data.pois.length }));
 }
 
 const exportFile = () => saveFile(new File([JSON.stringify(store.snapshot())], 'poi-analyzer.json', { type: 'application/json' }));
@@ -733,7 +734,7 @@ async function saveFile(file: File): Promise<void> {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-// ---------- Controles fijos ----------
+// ---------- Fixed controls ----------
 
 const settingsPanel = $('settings');
 const openSettings = $('open-settings');
@@ -745,7 +746,7 @@ function applyTheme(): void {
 function change(next: Partial<typeof settings>): void {
   Object.assign(settings, next);
   saveSettings(settings);
-  // Los textos se crean ya traducidos en muchos sitios: recargar es lo más seguro y conserva la vista.
+  // Many texts are created already translated: reloading is the safest and keeps the view.
   if (next.lang) {
     location.reload();
     return;
@@ -771,15 +772,15 @@ const translated = <K extends string>(names: Record<K, string>) =>
 function renderSettings(): void {
   const focused = document.activeElement?.id;
   const pickMap = (k: BasemapId) => {
-    if (k === 'pnoa') flash(t('La imagen aérea es del IGN y solo cubre España.'));
+    if (k === 'pnoa') flash(t('The aerial imagery comes from IGN and only covers Spain.'));
     change({ basemap: k });
   };
   settingsPanel.replaceChildren(
-    h('h3', {}, t('Mapa')),
+    h('h3', {}, t('Map')),
     choices<BasemapId>('map', translated(BASEMAPS), settings.basemap, pickMap),
-    h('h3', {}, t('Modo')),
+    h('h3', {}, t('Mode')),
     choices<Theme>('theme', translated(THEMES), settings.theme, (theme) => change({ theme })),
-    h('h3', {}, t('Idioma')),
+    h('h3', {}, t('Language')),
     choices<Lang>('lang', LANGS, settings.lang, (lang) => change({ lang })),
   );
   if (focused) document.getElementById(focused)?.focus();
@@ -803,17 +804,17 @@ onSystemTheme(() => {
   if (settings.theme === 'auto') change({ theme: 'auto' });
 });
 
-/** Los textos fijos de index.html están en español y se sustituyen al arrancar. */
+/** The fixed texts of index.html are in English and are replaced on start. */
 function translatePage(): void {
   document.documentElement.lang = getLang();
-  openSettings.textContent = t('Capas');
-  $('show').setAttribute('aria-label', t('Qué se ve en el mapa'));
-  $('handle').setAttribute('aria-label', t('Ampliar o reducir el panel'));
-  $('map').setAttribute('aria-label', t('Mapa'));
+  openSettings.textContent = t('Layers');
+  $('show').setAttribute('aria-label', t('What the map shows'));
+  $('handle').setAttribute('aria-label', t('Expand or collapse the panel'));
+  $('map').setAttribute('aria-label', t('Map'));
   const input = $('search').querySelector('input')!;
-  input.placeholder = t('Buscar ciudad o dirección');
+  input.placeholder = t('Search for a city or address');
   input.setAttribute('aria-label', input.placeholder);
-  $('search').querySelector('button')!.textContent = t('Buscar');
+  $('search').querySelector('button')!.textContent = t('Search');
 }
 translatePage();
 
@@ -822,14 +823,14 @@ $('search').addEventListener('submit', async (e) => {
   const q = new FormData(e.currentTarget as HTMLFormElement).get('q')?.toString().trim();
   if (!q) return;
   try {
-    // Solo al enviar: las normas de Nominatim no permiten buscar mientras se escribe.
+    // Only on submit: Nominatim's rules do not allow searching while typing.
     const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=${getLang()}&q=${encodeURIComponent(q)}`;
     const [hit] = (await (await fetch(url)).json()) as { lat: string; lon: string }[];
-    if (!hit) return flash(t('No encuentro ese lugar.'));
+    if (!hit) return flash(t('Place not found.'));
     (document.activeElement as HTMLElement | null)?.blur();
     view.map.jumpTo({ center: [Number(hit.lon), Number(hit.lat)], zoom: 15 });
   } catch {
-    flash(t('El buscador no responde. Prueba otra vez en un momento.'));
+    flash(t('Search is not responding. Try again in a moment.'));
   }
 });
 
@@ -854,12 +855,12 @@ handle.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowDown') resize(-1);
 });
 
-// Quien entra por primera vez empieza por su zona, viva donde viva.
+// First-time visitors start in their own area, wherever they live.
 if (firstVisit && !store.pois.size) {
-  flash(t('Busca tu ciudad o deja que el navegador use tu ubicación.'));
+  flash(t('Search for your city or let the browser use your location.'));
   navigator.geolocation?.getCurrentPosition(
     (p) => {
-      // Si mientras tanto ya ha buscado otro sitio, no se le mueve el mapa.
+      // If they have searched for another place in the meantime, the map is not moved.
       if (view.zoom < MIN_LOAD_ZOOM) view.map.jumpTo({ center: [p.coords.longitude, p.coords.latitude], zoom: 15 });
     },
     () => {},
@@ -867,25 +868,26 @@ if (firstVisit && !store.pois.size) {
   );
 }
 
-// Sin esperar a que cargue el mapa base: los candidatos y las celdas no dependen de él.
+// Without waiting for the basemap: candidates and cells do not depend on it.
 onMove();
 
 async function receiveRoute(code: string): Promise<void> {
   const stops = await decodeRoute(code);
-  // Fuera de la dirección, para que recargar no vuelva a añadir lo que quites.
-  const rest = location.hash.slice(1).split('&').filter((p) => !p.startsWith('ruta='));
+  // Out of the URL, so that reloading does not add back what you remove.
+  const rest = location.hash.slice(1).split('&').filter((p) => !p.startsWith('route='));
   history.replaceState(null, '', `#${rest.join('&')}`);
-  if (!stops.length) return flash(t('Ese enlace no trae favoritos que se puedan leer.'));
+  if (!stops.length) return flash(t('That link does not contain readable favourites.'));
   store.receive(stops);
-  tab = 'ruta';
+  tab = 'favourites';
   open(undefined);
   view.goTo(stops[0], 15);
-  flash(t('Favoritos recibidos: {n}.', { n: stops.length }));
+  flash(t('Favourites received: {n}.', { n: stops.length }));
 }
 if (incoming !== null) void receiveRoute(incoming);
-// Con la app ya abierta, el enlace solo cambia la dirección y no recarga la página.
+// With the app already open, the link only changes the hash and does not reload the page.
 window.addEventListener('hashchange', () => {
-  const code = new URLSearchParams(location.hash.slice(1)).get('ruta');
+  upgradeHash();
+  const code = new URLSearchParams(location.hash.slice(1)).get('route');
   if (code !== null) void receiveRoute(code);
 });
 
@@ -893,7 +895,7 @@ let session: CaptureLog | undefined;
 listenForCapture(({ pois, views, script }, live) => {
   const { added, removed } = store.applyCapture(pois, reviewedCells(views));
   const inactive = pois.filter((p) => isInactive(p)).length;
-  // En directo llega una tanda por cada movimiento del mapa: se suman en una sola captura.
+  // Live, a batch arrives with every map movement: they add up to a single capture.
   const prev = live ? session : undefined;
   const log: CaptureLog = {
     at: Date.now(),
@@ -907,34 +909,34 @@ listenForCapture(({ pois, views, script }, live) => {
   try {
     localStorage.setItem(CAPTURE_KEY, JSON.stringify(log));
   } catch {
-    /* sin espacio: el aviso de guardado ya lo da el almacén */
+    /* no space left: the store already warns about saving */
   }
   if (live) {
-    flash(t('Llegan POIs de Wayfarer: {n} nuevos.', { n: log.added }));
-    // Mientras miras Wayfarer, este mapa te sigue; si lo tienes delante, no se mueve solo.
+    flash(t('POIs arriving from Wayfarer: {n} new.', { n: log.added }));
+    // While you look at Wayfarer this map follows you; if it is in front of you, it does not move by itself.
     const at = views.at(-1);
     if (document.hidden && at) view.map.jumpTo({ center: [(at.west + at.east) / 2, (at.south + at.north) / 2], zoom: 15 });
     return refresh();
   }
-  tab = 'datos';
+  tab = 'load';
   open(undefined);
-  const got = t('Recibidos {n} POIs de Wayfarer, {m} nuevos.', { n: pois.length, m: added });
-  flash(removed ? `${got} ${t('Quitados {n} que ya no están.', { n: removed })}` : got);
+  const got = t('Received {n} POIs from Wayfarer, {m} new.', { n: pois.length, m: added });
+  flash(removed ? `${got} ${t('Removed {n} that are gone.', { n: removed })}` : got);
   if (pois[0]) view.map.jumpTo({ center: pois[0], zoom: 15 });
 });
 
-// Otra pestaña de la app ha guardado cambios: sin esto, esta enseñaría datos viejos y los pisaría.
+// Another tab of the app has saved changes: otherwise this one would show old data and overwrite them.
 window.addEventListener('storage', (e) => {
   if (e.key === DATA_KEY || e.key === null) store.reload();
   if (e.key === CAPTURE_KEY) refresh();
 });
 
-// ---------- Versión nueva ----------
+// ---------- New version ----------
 
-/** Una pestaña abierta desde hace días sigue con el código viejo: se avisa al volver a ella. */
+/** A tab left open for days still runs the old code: it says so when you return to it. */
 const running = document.querySelector<HTMLScriptElement>('script[src*="assets/"]')?.getAttribute('src');
 document.addEventListener('visibilitychange', async () => {
   if (document.hidden || !running) return;
   const page = await fetch('./', { cache: 'no-store' }).then((r) => (r.ok ? r.text() : ''), () => '');
-  if (page.includes('assets/') && !page.includes(running)) flash(t('Hay una versión nueva. Recarga la página para usarla.'));
+  if (page.includes('assets/') && !page.includes(running)) flash(t('There is a new version. Reload the page to use it.'));
 });

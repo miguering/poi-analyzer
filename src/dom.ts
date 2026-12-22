@@ -1,7 +1,7 @@
 type Child = Node | string | null | undefined | false;
 type Props = Record<string, string | boolean | EventListener | undefined>;
 
-/** Crea elementos sin innerHTML: los nombres vienen de fuera y no son de fiar. */
+/** Creates elements without innerHTML: names come from outside and are not trusted. */
 export function h(tag: string, props: Props = {}, ...children: Child[]): HTMLElement {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {

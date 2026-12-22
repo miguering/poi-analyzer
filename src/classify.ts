@@ -1,24 +1,24 @@
 import { t } from './i18n';
 
 /**
- * Traduce etiquetas de OpenStreetMap a candidatos. Nada se descarta: lo que
- * difícilmente se acepte queda en un nivel inferior, con el motivo a la vista.
- * Criterios: centro de ayuda de Wayfarer (elegibilidad, rechazo y biblioteca).
+ * Turns OpenStreetMap tags into candidates. Nothing is discarded: whatever is
+ * unlikely to be accepted gets a lower level, with the reason in plain sight.
+ * Criteria: Wayfarer help centre (eligibility, rejection and library).
  */
-export type Level = 'alta' | 'media' | 'baja' | 'no';
+export type Level = 'high' | 'medium' | 'low' | 'no';
 export type Category =
-  | 'arte'
-  | 'historia'
-  | 'culto'
-  | 'parque'
-  | 'deporte'
-  | 'cultura'
-  | 'hosteleria'
-  | 'comercio'
-  | 'transporte'
-  | 'naturaleza'
-  | 'mobiliario'
-  | 'otros';
+  | 'art'
+  | 'history'
+  | 'worship'
+  | 'park'
+  | 'sport'
+  | 'culture'
+  | 'hospitality'
+  | 'retail'
+  | 'transport'
+  | 'nature'
+  | 'furniture'
+  | 'other';
 export type Tags = Record<string, string>;
 export interface Verdict {
   category: Category;
@@ -28,105 +28,105 @@ export interface Verdict {
 }
 
 export const LEVELS: Record<Level, { name: string; one: string; hint: string }> = {
-  alta: { name: 'Buenos', one: 'candidato bueno', hint: 'Encajan con los criterios de Wayfarer' },
-  media: { name: 'Posibles', one: 'candidato posible', hint: 'Dependen de lo especial que sea el sitio' },
-  baja: { name: 'Dudosos', one: 'candidato dudoso', hint: 'Suelen rechazarse, pero hay excepciones' },
-  no: { name: 'No aptos', one: 'no apto', hint: 'Chocan con un criterio de rechazo' },
+  high: { name: 'Good', one: 'good candidate', hint: 'They fit the Wayfarer criteria' },
+  medium: { name: 'Possible', one: 'possible candidate', hint: 'It depends on how special the place is' },
+  low: { name: 'Doubtful', one: 'doubtful candidate', hint: 'Usually rejected, but there are exceptions' },
+  no: { name: 'Ineligible', one: 'ineligible', hint: 'They conflict with a rejection criterion' },
 };
 
 export const CATEGORIES: Record<Category, string> = {
-  arte: 'Arte',
-  historia: 'Historia',
-  culto: 'Culto',
-  parque: 'Parques',
-  deporte: 'Deporte',
-  cultura: 'Cultura',
-  hosteleria: 'Hostelería',
-  comercio: 'Comercios',
-  transporte: 'Transporte',
-  naturaleza: 'Naturaleza',
-  mobiliario: 'Mobiliario',
-  otros: 'Otros',
+  art: 'Art',
+  history: 'History',
+  worship: 'Worship',
+  park: 'Parks',
+  sport: 'Sport',
+  culture: 'Culture',
+  hospitality: 'Food and lodging',
+  retail: 'Shops',
+  transport: 'Transport',
+  nature: 'Nature',
+  furniture: 'Street furniture',
+  other: 'Other',
 };
 
 type Rule = [key: string, values: string | null, category: Category, label: string, level: Level, why: string];
 
-// Gana la primera regla que encaje: van de lo más concreto a lo más genérico.
+// The first matching rule wins: they go from the most specific to the most generic.
 export const RULES: Rule[] = [
-  ['amenity', 'school|kindergarten|childcare', 'otros', 'Centro escolar', 'no', 'Los colegios y guarderías son motivo de rechazo.'],
-  ['amenity', 'hospital|clinic|police|fire_station|prison', 'otros', 'Servicio de emergencia o seguridad', 'no', 'No se aceptan lugares que puedan estorbar a emergencias o seguridad.'],
-  ['amenity', 'stripclub|brothel|love_hotel|swingerclub', 'otros', 'Local para adultos', 'no', 'Los locales para adultos son motivo de rechazo.'],
-  ['shop', 'alcohol|weapons|erotic|cannabis', 'comercio', 'Tienda para adultos', 'no', 'Licorerías, armerías y tiendas para adultos son motivo de rechazo.'],
-  ['amenity', 'grave_yard|crematorium|funeral_hall', 'otros', 'Cementerio o funeraria', 'no', 'Los cementerios se consideran lugares sensibles.'],
+  ['amenity', 'school|kindergarten|childcare', 'other', 'School', 'no', 'Schools and nurseries are grounds for rejection.'],
+  ['amenity', 'hospital|clinic|police|fire_station|prison', 'other', 'Emergency or security service', 'no', 'Places that could obstruct emergency or security services are not accepted.'],
+  ['amenity', 'stripclub|brothel|love_hotel|swingerclub', 'other', 'Adult venue', 'no', 'Adult venues are grounds for rejection.'],
+  ['shop', 'alcohol|weapons|erotic|cannabis', 'retail', 'Adult-only shop', 'no', 'Liquor stores, gun shops and adult shops are grounds for rejection.'],
+  ['amenity', 'grave_yard|crematorium|funeral_hall', 'other', 'Cemetery or funeral home', 'no', 'Cemeteries are considered sensitive locations.'],
 
-  ['tourism', 'artwork', 'arte', 'Obra de arte', 'alta', 'El arte público es uno de los mejores candidatos.'],
-  ['artwork_type', null, 'arte', 'Obra de arte', 'alta', 'El arte público es uno de los mejores candidatos.'],
-  ['memorial', null, 'historia', 'Monumento o placa', 'alta', 'Las placas y monumentos cuentan la historia del lugar.'],
-  ['historic', 'memorial|monument', 'historia', 'Monumento o placa', 'alta', 'Las placas y monumentos cuentan la historia del lugar.'],
-  ['historic', 'tomb', 'historia', 'Tumba', 'baja', 'Solo valen las de figuras históricas o importantes.'],
-  ['historic', 'boundary_stone|milestone', 'historia', 'Hito o mojón', 'media', 'Vale si tiene interés histórico y se accede a pie sin peligro.'],
-  ['historic', null, 'historia', 'Elemento histórico', 'alta', 'Cuenta la historia del lugar.'],
-  ['amenity', 'place_of_worship', 'culto', 'Lugar de culto', 'alta', 'Los lugares de culto públicos son aptos.'],
-  ['building', 'church|chapel|cathedral|mosque|synagogue|temple|shrine', 'culto', 'Edificio religioso', 'alta', 'Los lugares de culto públicos son aptos.'],
-  ['man_made', 'cross', 'culto', 'Cruz', 'alta', 'Las cruces accesibles y permanentes suelen valer.'],
+  ['tourism', 'artwork', 'art', 'Artwork', 'high', 'Public art is one of the best candidates.'],
+  ['artwork_type', null, 'art', 'Artwork', 'high', 'Public art is one of the best candidates.'],
+  ['memorial', null, 'history', 'Monument or plaque', 'high', 'Plaques and monuments tell the story of the place.'],
+  ['historic', 'memorial|monument', 'history', 'Monument or plaque', 'high', 'Plaques and monuments tell the story of the place.'],
+  ['historic', 'tomb', 'history', 'Tomb', 'low', 'Only those of historical or important figures qualify.'],
+  ['historic', 'boundary_stone|milestone', 'history', 'Milestone or boundary stone', 'medium', 'Qualifies if it has historical interest and safe pedestrian access.'],
+  ['historic', null, 'history', 'Historic feature', 'high', 'It tells the story of the place.'],
+  ['amenity', 'place_of_worship', 'worship', 'Place of worship', 'high', 'Public places of worship are eligible.'],
+  ['building', 'church|chapel|cathedral|mosque|synagogue|temple|shrine', 'worship', 'Religious building', 'high', 'Public places of worship are eligible.'],
+  ['man_made', 'cross', 'worship', 'Cross', 'high', 'Accessible, permanent crosses usually qualify.'],
 
-  ['leisure', 'playground', 'parque', 'Parque infantil', 'alta', 'Es un lugar para socializar. Se propone el parque entero.'],
-  ['leisure', 'fitness_station', 'deporte', 'Zona de ejercicio al aire libre', 'alta', 'Las máquinas de ejercicio públicas invitan a hacer deporte.'],
-  ['leisure', 'park|garden|nature_reserve', 'parque', 'Parque o jardín', 'alta', 'Los parques públicos son aptos. El cartel ayuda como referencia.'],
-  ['leisure', 'pitch|track|sports_centre|stadium|ice_rink|disc_golf_course|miniature_golf|golf_course', 'deporte', 'Instalación deportiva', 'alta', 'Invita a hacer deporte. Coloca el punto donde no estorbe al juego.'],
-  ['leisure', 'dog_park|bandstand|picnic_table|firepit|outdoor_seating|bird_hide|amusement_arcade|dance|common', 'parque', 'Zona de ocio', 'media', 'Sirve para reunirse si es permanente y pública.'],
-  ['leisure', 'fitness_centre', 'deporte', 'Gimnasio', 'media', 'Depende de lo relevante que sea para la zona.'],
-  ['leisure', 'swimming_pool', 'deporte', 'Piscina', 'baja', 'Solo valen las comunitarias o de centros deportivos.'],
-  ['place', 'square', 'parque', 'Plaza', 'alta', 'Las plazas son puntos de reunión.'],
+  ['leisure', 'playground', 'park', 'Playground', 'high', 'It is a place to socialise. Submit the whole playground as one.'],
+  ['leisure', 'fitness_station', 'sport', 'Outdoor exercise area', 'high', 'Public exercise equipment encourages people to work out.'],
+  ['leisure', 'park|garden|nature_reserve', 'park', 'Park or garden', 'high', 'Public parks are eligible. The sign helps as an anchor.'],
+  ['leisure', 'pitch|track|sports_centre|stadium|ice_rink|disc_golf_course|miniature_golf|golf_course', 'sport', 'Sports facility', 'high', 'It encourages sport. Place the pin where it does not interfere with play.'],
+  ['leisure', 'dog_park|bandstand|picnic_table|firepit|outdoor_seating|bird_hide|amusement_arcade|dance|common', 'park', 'Leisure area', 'medium', 'A place to gather if it is permanent and public.'],
+  ['leisure', 'fitness_centre', 'sport', 'Gym', 'medium', 'Depends on how relevant it is to the area.'],
+  ['leisure', 'swimming_pool', 'sport', 'Swimming pool', 'low', 'Only community or sports centre pools qualify.'],
+  ['place', 'square', 'park', 'Square', 'high', 'Squares are gathering places.'],
 
-  ['amenity', 'library|theatre|arts_centre|community_centre|cinema|planetarium|exhibition_centre|music_venue', 'cultura', 'Espacio cultural', 'alta', 'Es un lugar cultural y de reunión.'],
-  ['amenity', 'public_bookcase', 'cultura', 'Biblioteca de intercambio', 'alta', 'Las pequeñas bibliotecas en espacio público son aptas.'],
-  ['tourism', 'museum|gallery|viewpoint|attraction|zoo|aquarium|theme_park', 'cultura', 'Lugar de interés', 'alta', 'Es un destino para explorar.'],
-  ['tourism', 'picnic_site', 'parque', 'Zona de picnic', 'alta', 'Es apta si es permanente. Las mesas juntas cuentan como una.'],
-  ['information', 'guidepost|route_marker|trail_blaze', 'naturaleza', 'Señal de sendero', 'media', 'Vale si es oficial y lleva nombre, logo o dirección del sendero.'],
-  ['tourism', 'information', 'cultura', 'Panel informativo', 'media', 'Vale si explica el lugar. Un directorio sin más no suele pasar.'],
-  ['amenity', 'fountain', 'arte', 'Fuente ornamental', 'alta', 'Las fuentes con interés visual y acceso seguro son aptas.'],
-  ['amenity', 'post_office', 'cultura', 'Oficina de correos', 'media', 'Los criterios la citan como lugar de reunión.'],
-  ['amenity', 'townhall|courthouse|university|college', 'cultura', 'Edificio público', 'media', 'Vale por su arquitectura o importancia local.'],
-  ['amenity', 'marketplace', 'comercio', 'Mercado', 'alta', 'Es un punto de encuentro local.'],
+  ['amenity', 'library|theatre|arts_centre|community_centre|cinema|planetarium|exhibition_centre|music_venue', 'culture', 'Cultural venue', 'high', 'It is a place for culture and gathering.'],
+  ['amenity', 'public_bookcase', 'culture', 'Little free library', 'high', 'Little free libraries in public spaces are eligible.'],
+  ['tourism', 'museum|gallery|viewpoint|attraction|zoo|aquarium|theme_park', 'culture', 'Point of interest', 'high', 'It is a destination to explore.'],
+  ['tourism', 'picnic_site', 'park', 'Picnic area', 'high', 'Eligible if permanent. A group of tables counts as one.'],
+  ['information', 'guidepost|route_marker|trail_blaze', 'nature', 'Trail marker', 'medium', 'Qualifies if official and showing the trail name, logo or direction.'],
+  ['tourism', 'information', 'culture', 'Information board', 'medium', 'Qualifies if it explains the place. A plain directory is usually rejected.'],
+  ['amenity', 'fountain', 'art', 'Ornamental fountain', 'high', 'Visually interesting fountains with safe access are eligible.'],
+  ['amenity', 'post_office', 'culture', 'Post office', 'medium', 'The criteria mention it as a gathering place.'],
+  ['amenity', 'townhall|courthouse|university|college', 'culture', 'Public building', 'medium', 'Qualifies for its architecture or local importance.'],
+  ['amenity', 'marketplace', 'retail', 'Market', 'high', 'It is a local meeting point.'],
 
-  ['man_made', 'lighthouse|windmill|watermill|obelisk|water_well|observatory', 'historia', 'Construcción singular', 'alta', 'Es una construcción única y reconocible.'],
-  ['man_made', 'tower|water_tower|chimney|pier|bridge|campanile|kiln', 'historia', 'Construcción', 'media', 'Vale si es singular o histórica y se accede sin peligro.'],
-  ['man_made', 'survey_point', 'naturaleza', 'Vértice geodésico', 'media', 'Puede valer en cimas accesibles o con valor histórico.'],
-  ['heritage', null, 'historia', 'Patrimonio protegido', 'alta', 'Está catalogado como patrimonio.'],
-  ['ruins', null, 'historia', 'Ruinas', 'media', 'Valen si tienen valor histórico y acceso seguro.'],
+  ['man_made', 'lighthouse|windmill|watermill|obelisk|water_well|observatory', 'history', 'Landmark structure', 'high', 'It is a unique, recognisable structure.'],
+  ['man_made', 'tower|water_tower|chimney|pier|bridge|campanile|kiln', 'history', 'Structure', 'medium', 'Qualifies if it is distinctive or historic, with safe access.'],
+  ['man_made', 'survey_point', 'nature', 'Survey marker', 'medium', 'May qualify on accessible peaks or with historical value.'],
+  ['heritage', null, 'history', 'Protected heritage', 'high', 'It is listed as heritage.'],
+  ['ruins', null, 'history', 'Ruins', 'medium', 'They qualify with historical value and safe access.'],
 
-  ['amenity', 'restaurant|cafe|bar|pub|biergarten|ice_cream|food_court', 'hosteleria', 'Bar o restaurante', 'media', 'Vale si es popular o tiene historia. Aporta reseñas o artículos.'],
-  ['amenity', 'fast_food', 'hosteleria', 'Comida rápida', 'baja', 'Las cadenas solo suelen pasar en zonas rurales.'],
-  ['tourism', 'hotel|hostel|guest_house|motel|apartment|chalet|camp_site|caravan_site', 'hosteleria', 'Alojamiento', 'baja', 'Solo vale con arquitectura o historia destacable.'],
-  ['shop', 'games|books|video_games|music|art|craft|pottery|collector|musical_instrument', 'comercio', 'Tienda especializada', 'media', 'Las tiendas singulares, como las de juegos o cómics, pueden valer.'],
-  ['shop', 'mall', 'comercio', 'Centro comercial', 'media', 'Puede valer como espacio social en conjunto.'],
-  ['shop', 'vacant', 'comercio', 'Local vacío', 'baja', 'No tiene actividad, así que no hay nada que proponer.'],
-  ['shop', null, 'comercio', 'Comercio', 'baja', 'Un comercio corriente se rechaza salvo que sea un referente local.'],
-  ['craft', null, 'comercio', 'Taller artesano', 'baja', 'Vale si el oficio o el local es singular.'],
+  ['amenity', 'restaurant|cafe|bar|pub|biergarten|ice_cream|food_court', 'hospitality', 'Bar or restaurant', 'medium', 'Qualifies if it is popular or has a history. Include reviews or articles.'],
+  ['amenity', 'fast_food', 'hospitality', 'Fast food', 'low', 'Chains usually only pass in rural areas.'],
+  ['tourism', 'hotel|hostel|guest_house|motel|apartment|chalet|camp_site|caravan_site', 'hospitality', 'Accommodation', 'low', 'Only qualifies with notable architecture or history.'],
+  ['shop', 'games|books|video_games|music|art|craft|pottery|collector|musical_instrument', 'retail', 'Specialist shop', 'medium', 'Distinctive shops, such as game or comic shops, may qualify.'],
+  ['shop', 'mall', 'retail', 'Shopping centre', 'medium', 'May qualify as a social space as a whole.'],
+  ['shop', 'vacant', 'retail', 'Vacant premises', 'low', 'It is not in use, so there is nothing to submit.'],
+  ['shop', null, 'retail', 'Shop', 'low', 'An ordinary shop is rejected unless it is a local landmark.'],
+  ['craft', null, 'retail', 'Craft workshop', 'low', 'Qualifies if the craft or the premises are distinctive.'],
 
-  ['railway', 'station|halt', 'transporte', 'Estación', 'media', 'Las estaciones destacadas son lugares de reunión.'],
-  ['railway', 'tram_stop|subway_entrance', 'transporte', 'Parada', 'baja', 'Una parada corriente es un elemento genérico.'],
-  ['amenity', 'bus_station|ferry_terminal', 'transporte', 'Terminal', 'media', 'Vale si es relevante para la zona.'],
-  ['highway', 'bus_stop', 'transporte', 'Parada de autobús', 'baja', 'Es genérica, salvo que tenga arte o diseño propio.'],
+  ['railway', 'station|halt', 'transport', 'Station', 'medium', 'Notable stations are gathering places.'],
+  ['railway', 'tram_stop|subway_entrance', 'transport', 'Stop', 'low', 'An ordinary stop is a generic item.'],
+  ['amenity', 'bus_station|ferry_terminal', 'transport', 'Terminal', 'medium', 'Qualifies if it is relevant to the area.'],
+  ['highway', 'bus_stop', 'transport', 'Bus stop', 'low', 'Generic, unless it has art or its own design.'],
 
-  ['natural', 'peak|cave_entrance|arch|waterfall|spring|rock|stone', 'naturaleza', 'Elemento natural', 'media', 'Mejor si hay un cartel o hito permanente que lo señale.'],
-  ['waterway', 'waterfall', 'naturaleza', 'Cascada', 'media', 'Mejor si hay un cartel o mirador permanente.'],
-  ['natural', 'tree', 'naturaleza', 'Árbol destacado', 'media', 'Vale si está señalizado o es singular.'],
+  ['natural', 'peak|cave_entrance|arch|waterfall|spring|rock|stone', 'nature', 'Natural feature', 'medium', 'Better with a permanent sign or marker.'],
+  ['waterway', 'waterfall', 'nature', 'Waterfall', 'medium', 'Better with a permanent sign or viewpoint.'],
+  ['natural', 'tree', 'nature', 'Notable tree', 'medium', 'Qualifies if it is signposted or distinctive.'],
 
-  ['amenity', 'bench', 'mobiliario', 'Banco', 'baja', 'Vale si es artístico, está en un mirador o recuerda a alguien notable.'],
-  ['amenity', 'drinking_water|watering_place', 'mobiliario', 'Fuente de agua', 'baja', 'Vale si es antigua o llamativa.'],
-  ['amenity', 'clock', 'mobiliario', 'Reloj público', 'media', 'Vale si es singular o histórico.'],
-  ['amenity', 'bbq|shelter', 'parque', 'Merendero o refugio', 'media', 'Sirve para reunirse si es permanente.'],
-  ['amenity', 'waste_basket|recycling|waste_disposal', 'mobiliario', 'Papelera o contenedor', 'baja', 'Es genérico. Solo valdría con un diseño único.'],
-  ['amenity', 'post_box|telephone|vending_machine|atm|bicycle_parking|parking|fuel|charging_station|toilets', 'mobiliario', 'Elemento de servicio', 'baja', 'Es un elemento genérico y producido en masa.'],
-  ['man_made', null, 'mobiliario', 'Infraestructura', 'baja', 'Suele ser genérica o de uso industrial.'],
-  ['club', null, 'cultura', 'Club o asociación', 'media', 'Vale si es un punto de reunión para la comunidad.'],
-  ['sport', null, 'deporte', 'Instalación deportiva', 'media', 'Vale si es pública y permanente.'],
-  ['bridge', null, 'historia', 'Puente', 'media', 'Vale si es singular y se cruza a pie.'],
-  ['tourism', null, 'cultura', 'Turismo', 'media', 'Depende de lo especial que sea.'],
-  ['leisure', null, 'parque', 'Ocio', 'media', 'Depende de que sea público y permanente.'],
-  ['amenity', null, 'otros', 'Servicio', 'baja', 'Solo vale si es un referente local.'],
+  ['amenity', 'bench', 'furniture', 'Bench', 'low', 'Qualifies if it is artistic, at a viewpoint or honours someone notable.'],
+  ['amenity', 'drinking_water|watering_place', 'furniture', 'Drinking water', 'low', 'Qualifies if it is old or eye-catching.'],
+  ['amenity', 'clock', 'furniture', 'Public clock', 'medium', 'Qualifies if it is distinctive or historic.'],
+  ['amenity', 'bbq|shelter', 'park', 'Barbecue or shelter', 'medium', 'A place to gather if it is permanent.'],
+  ['amenity', 'waste_basket|recycling|waste_disposal', 'furniture', 'Bin or recycling container', 'low', 'Generic. It would only qualify with a unique design.'],
+  ['amenity', 'post_box|telephone|vending_machine|atm|bicycle_parking|parking|fuel|charging_station|toilets', 'furniture', 'Utility item', 'low', 'It is a generic, mass-produced item.'],
+  ['man_made', null, 'furniture', 'Infrastructure', 'low', 'Usually generic or industrial.'],
+  ['club', null, 'culture', 'Club or association', 'medium', 'Qualifies if it is a gathering place for the community.'],
+  ['sport', null, 'sport', 'Sports facility', 'medium', 'Qualifies if it is public and permanent.'],
+  ['bridge', null, 'history', 'Bridge', 'medium', 'Qualifies if it is distinctive and can be crossed on foot.'],
+  ['tourism', null, 'culture', 'Tourism', 'medium', 'Depends on how special it is.'],
+  ['leisure', null, 'park', 'Leisure', 'medium', 'Depends on it being public and permanent.'],
+  ['amenity', null, 'other', 'Service', 'low', 'Only qualifies if it is a local landmark.'],
 ];
 
 const COMPILED = RULES.map(([key, values, category, label, level, why]) => ({
@@ -136,10 +136,10 @@ const COMPILED = RULES.map(([key, values, category, label, level, why]) => ({
 }));
 
 const FALLBACK: Verdict = {
-  category: 'otros',
-  label: 'Otro lugar',
-  level: 'baja',
-  why: 'No encaja en ninguna categoría conocida. Míralo sobre el terreno.',
+  category: 'other',
+  label: 'Other place',
+  level: 'low',
+  why: 'It does not fit any known category. Check it on site.',
 };
 
 export function classify(tags: Tags): Verdict {
@@ -151,13 +151,13 @@ export function classify(tags: Tags): Verdict {
   if (v.level === 'no') return v;
 
   if (tags.access === 'private' || tags.access === 'no') {
-    return { ...v, level: 'no', why: 'OpenStreetMap lo marca como de acceso privado.' };
+    return { ...v, level: 'no', why: 'OpenStreetMap marks it as private access.' };
   }
   if (tags.amenity === 'bench' && (tags.memorial || tags.artwork_type || tags.inscription)) {
-    return { ...v, level: 'media', why: 'Tiene dedicatoria o valor artístico, que es lo que puede salvar a un banco.' };
+    return { ...v, level: 'medium', why: 'It has a dedication or artistic value, which is what can make a bench qualify.' };
   }
-  if (tags.brand && v.level === 'media' && (v.category === 'hosteleria' || v.category === 'comercio')) {
-    return { ...v, level: 'baja', why: 'Parece una cadena, y casi nunca pasan salvo en zonas rurales.' };
+  if (tags.brand && v.level === 'medium' && (v.category === 'hospitality' || v.category === 'retail')) {
+    return { ...v, level: 'low', why: 'It looks like a chain, and those rarely pass except in rural areas.' };
   }
   return v;
 }

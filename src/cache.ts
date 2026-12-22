@@ -1,4 +1,4 @@
-/** Caché en IndexedDB. Si no está disponible (modo privado), la app sigue sin ella. */
+/** IndexedDB cache. If it is not available (private mode), the app carries on without it. */
 const STORE = 'tiles';
 let db: Promise<IDBDatabase> | undefined;
 
@@ -30,6 +30,6 @@ export async function cacheSet(key: string, value: unknown): Promise<void> {
   try {
     (await open()).transaction(STORE, 'readwrite').objectStore(STORE).put({ at: Date.now(), value }, key);
   } catch {
-    /* sin caché */
+    /* no cache */
   }
 }

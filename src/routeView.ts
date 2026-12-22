@@ -6,7 +6,7 @@ import type { LatLng } from './s2';
 import type { Store } from './store';
 
 const SUBMIT = 'https://wayfarer.scopely.com/submit';
-/** Con más texto, el QR sale tan denso que muchas cámaras no lo leen. */
+/** With more text the QR gets so dense that many cameras cannot read it. */
 const QR_MAX = 1200;
 
 export interface RouteContext {
@@ -16,11 +16,11 @@ export interface RouteContext {
   flash: (text: string) => void;
   render: () => void;
   saveFile: (file: File) => Promise<void>;
-  /** Qué pasaría en el juego si se aceptara aquí. */
+  /** What would happen in the game if it were accepted here. */
   outcome: (at: LatLng) => HTMLElement;
 }
 
-/** Síncrono a propósito: al abrir otra pestaña esta pierde el foco y clipboard.writeText puede fallar. */
+/** Synchronous on purpose: opening another tab takes the focus away and clipboard.writeText can fail. */
 function copy(text: string): boolean {
   const area = h('textarea', { readonly: true, style: 'position:fixed;top:0;opacity:0' }) as HTMLTextAreaElement;
   area.value = text;
@@ -48,14 +48,14 @@ export function createRouteView(ctx: RouteContext) {
   const { store, flash } = ctx;
   let shared: { route: string; url: string; qr?: string } | undefined;
   const RESULTS: Record<DraftResult, string> = {
-    ok: t('Borrador guardado en Wayfarer.'),
-    silent: t('Wayfarer no responde. Comprueba que tienes la última versión del script y la sesión iniciada. Antes de repetir, mira si el borrador ya está.'),
-    busy: t('Espera a que termine el borrador anterior.'),
-    blocked: t('El navegador ha bloqueado la pestaña de Wayfarer. Permite las ventanas emergentes de esta web.'),
-    location: t('Wayfarer necesita tu ubicación para guardar el borrador. Actívala y prueba otra vez.'),
-    login: t('Inicia sesión en Wayfarer y prueba otra vez.'),
-    captcha: t('Wayfarer pide una comprobación. Hazla en su web y prueba otra vez.'),
-    failed: t('Wayfarer no ha guardado el borrador. Prueba otra vez en un momento.'),
+    ok: t('Draft saved in Wayfarer.'),
+    silent: t('Wayfarer is not responding. Check that you have the latest version of the script and are signed in. Before trying again, see whether the draft is already there.'),
+    busy: t('Wait for the previous draft to finish.'),
+    blocked: t('The browser blocked the Wayfarer tab. Allow pop-ups for this site.'),
+    location: t('Wayfarer needs your location to save the draft. Turn it on and try again.'),
+    login: t('Sign in to Wayfarer and try again.'),
+    captcha: t('Wayfarer is asking for a check. Complete it on their site and try again.'),
+    failed: t('Wayfarer did not save the draft. Try again in a moment.'),
   };
   const drafter = new Drafter((id, result) => {
     if (result === 'ok') store.updateStop(id, { draft: true });
@@ -64,17 +64,17 @@ export function createRouteView(ctx: RouteContext) {
   });
   const button = (id: string, text: string, onclick: () => void, extra: Record<string, string> = {}) =>
     h('button', { type: 'button', id, onclick, ...extra }, text);
-  const copied = (text: string, ok: string) => flash(copy(text) ? ok : t('El navegador no deja copiar. Mantén pulsado el texto para copiarlo.'));
+  const copied = (text: string, ok: string) => flash(copy(text) ? ok : t('The browser won\'t allow copying. Press and hold the text to copy it.'));
 
   async function sort(): Promise<void> {
     const me = await here();
-    store.reorder(sortRoute(store.stops('pendiente'), me ?? ctx.center()));
-    flash(me ? t('Favoritos ordenados desde donde estás.') : t('Sin tu ubicación, se ordenan desde el centro del mapa.'));
+    store.reorder(sortRoute(store.stops('pending'), me ?? ctx.center()));
+    flash(me ? t('Favourites sorted from where you are.') : t('Without your location, they are sorted from the centre of the map.'));
   }
 
   async function share(): Promise<void> {
-    const stops = store.stops('pendiente');
-    const url = `${location.origin}${location.pathname}#ruta=${await encodeRoute(stops)}`;
+    const stops = store.stops('pending');
+    const url = `${location.origin}${location.pathname}#route=${await encodeRoute(stops)}`;
     if (matchMedia('(pointer: coarse)').matches && navigator.share) {
       await navigator.share({ url }).catch(() => {});
       return;
@@ -100,98 +100,98 @@ export function createRouteView(ctx: RouteContext) {
         { type: 'button', onclick: () => ctx.open(s.id) },
         h('span', { class: 'order' }, i === undefined ? '✓' : String(i + 1)),
         h('span', { class: 'name' }, s.title),
-        s.draft && i !== undefined && h('span', { class: 'meta' }, t('borrador guardado')),
+        s.draft && i !== undefined && h('span', { class: 'meta' }, t('draft saved')),
       ),
     );
 
   function tab(): HTMLElement[] {
-    const stops = store.stops('pendiente');
-    const done = store.stops('propuesto');
+    const stops = store.stops('pending');
+    const done = store.stops('proposed');
     const proposed = done.length
-      ? [h('details', { id: 'proposed' }, h('summary', {}, t('Ya propuestos ({n})', { n: done.length })), h('ul', { class: 'list numbered' }, ...done.map((s) => row(s))))]
+      ? [h('details', { id: 'proposed' }, h('summary', {}, t('Already submitted ({n})', { n: done.length })), h('ul', { class: 'list numbered' }, ...done.map((s) => row(s))))]
       : [];
     if (!stops.length) {
       return [
-        h('h2', {}, t('Aún no tienes favoritos')),
-        h('p', {}, t('Guarda aquí los sitios que quieres visitar para hacerles la foto. Luego podrás ordenarlos por cercanía, abrir el recorrido en Google Maps y pasarlos al móvil.')),
-        h('p', { class: 'soft' }, t('Para añadir uno, abre un candidato y pulsa «Favorito», o toca cualquier punto del mapa.')),
+        h('h2', {}, t('No favourites yet')),
+        h('p', {}, t('Save the places you want to visit and photograph here. You can then sort them by distance, open the route in Google Maps and send them to your phone.')),
+        h('p', { class: 'soft' }, t('To add one, open a candidate and press “Favourite”, or tap any point on the map.')),
         ...proposed,
       ];
     }
     if (shared && shared.route !== JSON.stringify(stops)) shared = undefined;
     return [
-      h('h2', {}, stops.length === 1 ? t('1 favorito por visitar') : t('{n} favoritos por visitar', { n: stops.length })),
-      ...(stops.length > 1 ? [h('p', { class: 'soft' }, t('Recorrido en este orden: {d} en línea recta', { d: km(length(stops)) }))] : []),
+      h('h2', {}, stops.length === 1 ? t('1 favourite to visit') : t('{n} favourites to visit', { n: stops.length })),
+      ...(stops.length > 1 ? [h('p', { class: 'soft' }, t('Route in this order: {d} in a straight line', { d: km(length(stops)) }))] : []),
       h(
         'div',
         { class: 'actions' },
-        Object.assign(link(googleRouteUrl(stops), t('Abrir en Google Maps')), { className: 'main' }),
-        stops.length > 1 && button('sort', t('Ordenar por cercanía'), () => void sort()),
+        Object.assign(link(googleRouteUrl(stops), t('Open in Google Maps')), { className: 'main' }),
+        stops.length > 1 && button('sort', t('Sort by distance'), () => void sort()),
       ),
-      ...(stops.length > GOOGLE_MAX ? [h('p', { class: 'soft small' }, t('Google Maps abre solo los {n} primeros puntos.', { n: GOOGLE_MAX }))] : []),
+      ...(stops.length > GOOGLE_MAX ? [h('p', { class: 'soft small' }, t('Google Maps only opens the first {n} spots.', { n: GOOGLE_MAX }))] : []),
       h('ul', { class: 'list numbered' }, ...stops.map(row)),
       ...proposed,
-      h('h3', {}, t('Llévatelos')),
+      h('h3', {}, t('Take them with you')),
       h(
         'div',
         { class: 'actions' },
-        button('share', t('Pasar al móvil'), () => void share()),
-        button('kml', t('Archivo para My Maps'), () =>
-          void ctx.saveFile(new File([toKml(stops, t('Favoritos de Wayfarer'))], 'favoritos-wayfarer.kml', { type: 'application/vnd.google-earth.kml+xml' })),
+        button('share', t('Send to phone'), () => void share()),
+        button('kml', t('File for My Maps'), () =>
+          void ctx.saveFile(new File([toKml(stops, t('Wayfarer favourites'))], 'wayfarer-favourites.kml', { type: 'application/vnd.google-earth.kml+xml' })),
         ),
       ),
       ...(shared
         ? [
             shared.qr
-              ? h('img', { class: 'qr', src: shared.qr, alt: t('Código QR con el enlace de tus favoritos') })
-              : h('p', {}, t('Son demasiados favoritos para un código QR. Copia el enlace y ábrelo en el móvil.')),
-            h('div', { class: 'actions' }, button('copy-link', t('Copiar enlace'), () => copied(shared!.url, t('Enlace copiado.')))),
+              ? h('img', { class: 'qr', src: shared.qr, alt: t('QR code with the link to your favourites') })
+              : h('p', {}, t('There are too many favourites for a QR code. Copy the link and open it on your phone.')),
+            h('div', { class: 'actions' }, button('copy-link', t('Copy link'), () => copied(shared!.url, t('Link copied.')))),
           ]
         : []),
       h(
         'details',
         { id: 'mymaps' },
-        h('summary', {}, t('Cómo abrirla en My Maps')),
+        h('summary', {}, t('How to open it in My Maps')),
         h(
           'p',
           {},
-          t('Desde un ordenador, crea un mapa en'),
+          t('On a computer, create a map in'),
           ' ',
           link('https://www.google.com/maps/d/', 'My Maps'),
-          t(', pulsa «Importar» y elige el archivo. Google no deja que otras webs lo hagan por ti.'),
+          t(', click “Import” and choose the file. Google does not let other sites do this for you.'),
         ),
       ),
     ];
   }
 
   function detail(s: Stop): HTMLElement[] {
-    const pending = store.stops('pendiente');
+    const pending = store.stops('pending');
     const i = pending.findIndex((x) => x.id === s.id);
     const next = i >= 0 ? pending[(i + 1) % pending.length] : pending[0];
-    const proposed = store.marks.get(s.id) === 'propuesto';
+    const proposed = store.marks.get(s.id) === 'proposed';
     const name = h('input', {
       id: 'stop-title',
       class: 'field title',
-      'aria-label': t('Título para Wayfarer'),
+      'aria-label': t('Title for Wayfarer'),
       oninput: () => store.updateStop(s.id, { title: name.value.trim() || s.title }),
     }) as HTMLInputElement;
-    // Como propiedad y no como atributo: así escribir no obliga a repintar el panel.
+    // As a property, not an attribute: typing then does not force the panel to repaint.
     name.value = s.title;
     const title = () => name.value.trim() || s.title;
     const stop = () => store.route.find((x) => x.id === s.id) ?? s;
     const saving = drafter.saving === s.id;
-    const submit = link(SUBMIT, t('Copiar título y abrir Wayfarer'));
-    submit.addEventListener('click', () => copied(title(), t('Título copiado.')));
+    const submit = link(SUBMIT, t('Copy title and open Wayfarer'));
+    submit.addEventListener('click', () => copied(title(), t('Title copied.')));
     return [
-      h('button', { type: 'button', class: 'back', onclick: () => ctx.open(undefined) }, t('← Volver a favoritos')),
+      h('button', { type: 'button', class: 'back', onclick: () => ctx.open(undefined) }, t('← Back to favourites')),
       name,
-      h('div', { class: 'actions' }, Object.assign(link(directionsUrl(s), t('Cómo llegar')), { className: 'main' })),
+      h('div', { class: 'actions' }, Object.assign(link(directionsUrl(s), t('Directions')), { className: 'main' })),
       ctx.outcome(s),
-      h('h3', {}, t('Proponerlo en Wayfarer')),
+      h('h3', {}, t('Submit it to Wayfarer')),
       ...(s.draft
-        ? [h('p', {}, t('Ya tiene borrador. Ábrelo en Wayfarer, añade la foto y el texto y envíalo.')), h('div', { class: 'actions' }, Object.assign(link(SUBMIT, t('Abrir mis borradores')), { className: 'main' }))]
+        ? [h('p', {}, t('It already has a draft. Open it in Wayfarer, add the photo and text, and submit it.')), h('div', { class: 'actions' }, Object.assign(link(SUBMIT, t('Open my drafts')), { className: 'main' }))]
         : [
-            h('p', {}, t('Guarda un borrador con este título y este punto. Luego solo tendrás que añadir la foto y el texto en Wayfarer.')),
+            h('p', {}, t('Saves a draft with this title and location. After that you only need to add the photo and text in Wayfarer.')),
             h(
               'div',
               { class: 'actions' },
@@ -207,35 +207,35 @@ export function createRouteView(ctx: RouteContext) {
                     ctx.render();
                   },
                 },
-                saving ? t('Guardando borrador…') : t('Crear borrador en Wayfarer'),
+                saving ? t('Saving draft…') : t('Create draft in Wayfarer'),
               ),
             ),
-            h('p', { class: 'soft small' }, t('Necesita el script de la pestaña «Cargar POIs» y tu sesión de Wayfarer. Las condiciones de Scopely prohíben automatizar su web y podrían suspender tu cuenta.')),
+            h('p', { class: 'soft small' }, t('Needs the script from the “Load POIs” tab and your Wayfarer session. The Scopely terms forbid automating its site, and your account could be suspended.')),
           ]),
       h(
         'details',
         { id: 'by-hand' },
-        h('summary', {}, t('Hacerlo a mano')),
-        h('p', {}, t('En Wayfarer crea una propuesta nueva, pon el pin, pega el título y guárdala como borrador.')),
+        h('summary', {}, t('Do it by hand')),
+        h('p', {}, t('In Wayfarer, start a new submission, place the pin, paste the title and save it as a draft.')),
         h(
           'div',
           { class: 'actions' },
           submit,
-          button('copy-coords', t('Copiar coordenadas'), () => copied(`${s.lat.toFixed(6)}, ${s.lng.toFixed(6)}`, t('Coordenadas copiadas.'))),
+          button('copy-coords', t('Copy coordinates'), () => copied(`${s.lat.toFixed(6)}, ${s.lng.toFixed(6)}`, t('Coordinates copied.'))),
         ),
       ),
-      h('p', { class: 'soft small' }, t('Wayfarer pide estar a menos de 10 km del punto. Coloca bien el pin desde el principio: moverlo más de 80 m obliga a volver.')),
+      h('p', { class: 'soft small' }, t('Wayfarer needs you to be within 10 km of the spot. Place the pin accurately from the start: moving it more than 80 m means going back.')),
       h(
         'div',
         { class: 'actions' },
-        button('stop-draft', t('Borrador guardado'), () => store.updateStop(s.id, { draft: !s.draft }), { 'aria-pressed': String(!!s.draft) }),
-        button('stop-done', t('Ya propuesto'), () => store.setMark(s.id, proposed ? 'pendiente' : 'propuesto'), { 'aria-pressed': String(proposed) }),
-        button('stop-remove', t('Quitar de favoritos'), () => {
+        button('stop-draft', t('Draft saved'), () => store.updateStop(s.id, { draft: !s.draft }), { 'aria-pressed': String(!!s.draft) }),
+        button('stop-done', t('Already submitted'), () => store.setMark(s.id, proposed ? 'pending' : 'proposed'), { 'aria-pressed': String(proposed) }),
+        button('stop-remove', t('Remove from favourites'), () => {
           store.setMark(s.id, undefined);
           ctx.open(undefined);
         }),
       ),
-      ...(next && next.id !== s.id ? [h('button', { type: 'button', class: 'back', onclick: () => ctx.open(next.id) }, t('Siguiente: {title} →', { title: next.title }))] : []),
+      ...(next && next.id !== s.id ? [h('button', { type: 'button', class: 'back', onclick: () => ctx.open(next.id) }, t('Next: {title} →', { title: next.title }))] : []),
     ];
   }
 
