@@ -7,7 +7,12 @@ export interface Capture {
   pois: Poi[];
   /** Zonas vistas de cerca, donde el mapa enseña todos los POIs. */
   views: Bounds[];
+  /** Versión del script; las anteriores a la 0.4.0 no la mandan. */
+  script?: string;
 }
+
+/** La de public/wayfarer.user.js; una prueba comprueba que coinciden. */
+export const SCRIPT_VERSION = '0.4.0';
 
 const num = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN);
 const rec = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
@@ -64,6 +69,7 @@ export function parseCapture(v: unknown): Capture | undefined {
   return {
     pois: clean(o.pois.map(fromObject)),
     views: views.filter((b) => Object.values(b).every(Number.isFinite)),
+    ...(typeof o.script === 'string' ? { script: o.script.slice(0, 20) } : {}),
   };
 }
 

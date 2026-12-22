@@ -40,7 +40,7 @@ export const occupies = (p: Poi) => !p.absent && (p.type === 'stop' || p.type ==
 
 export const isManual = (p: Poi) => p.id.startsWith('manual-');
 
-const KEY = 'poi-analyzer.datos';
+export const KEY = 'poi-analyzer.datos';
 export const l17Of = (p: LatLng) => cellKey(cellAt(p, 17));
 export const l14Of = (l17: string) => cellKey(parent(parseKey(l17), 14));
 
@@ -64,13 +64,30 @@ export class Store {
     private readonly onChange: () => void = () => {},
     private readonly onSaveError: () => void = () => {},
   ) {
+    this.load();
+  }
+
+  /** Relee lo guardado: otra pestaña de la app puede haber recibido una captura. */
+  reload(): void {
+    this.empty();
+    this.load();
+    this.onChange();
+  }
+  private load(): void {
     try {
-      const raw = storage.getItem(KEY);
+      const raw = this.storage.getItem(KEY);
       if (raw) this.merge(JSON.parse(raw) as Snapshot);
     } catch {
       /* datos ilegibles o almacenamiento bloqueado: se empieza de cero */
     }
     this.index();
+  }
+  private empty(): void {
+    this.pois.clear();
+    this.occupied.clear();
+    this.reviewed.clear();
+    this.marks.clear();
+    this.route = [];
   }
 
   isOccupied(l17: string): boolean {
@@ -185,11 +202,7 @@ export class Store {
     this.commit();
   }
   clear(): void {
-    this.pois.clear();
-    this.occupied.clear();
-    this.reviewed.clear();
-    this.marks.clear();
-    this.route = [];
+    this.empty();
     this.commit();
   }
 
@@ -215,10 +228,15 @@ export class Store {
     }
   }
 
-  /** Volver a importar un POI no borra lo que el usuario comprobó en el juego. */
+  /**
+   * Volver a importar un POI no borra lo que el usuario comprobó en el juego, ni
+   * cambia el estado que ya se sabía por un dato que no lo trae.
+   */
   private put(p: Poi): void {
-    const absent = p.absent ?? this.pois.get(p.id)?.absent;
-    this.pois.set(p.id, absent === undefined ? p : { ...p, absent });
+    const old = this.pois.get(p.id);
+    const known = p.game === undefined && old?.game !== undefined ? { type: old.type, game: old.game } : {};
+    const absent = p.absent ?? old?.absent;
+    this.pois.set(p.id, { ...p, ...known, ...(absent === undefined ? {} : { absent }) });
   }
   private inRoute(s: Stop): boolean {
     const mark = this.marks.get(s.id);

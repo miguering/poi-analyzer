@@ -5,14 +5,14 @@ import { getLang, LANGS, setLang, t, type Lang } from './i18n';
 import { BASEMAPS, isDark, loadSettings, onSystemTheme, saveSettings, THEMES, type BasemapId, type Theme } from './settings';
 import { CATEGORIES, LEVELS, type Category, type Level } from './classify';
 import { h, link } from './dom';
-import { parseFile, reviewedCells } from './importer';
+import { parseFile, reviewedCells, SCRIPT_VERSION } from './importer';
 import { MapView, type Hit } from './map';
 import { PlaceLoader, type LoaderState } from './overpass';
 import { decodeRoute, type Stop } from './route';
 import { createRouteView } from './routeView';
 import { gymsFor, POWERSPOT_MIN_M, toNextGym } from './rules';
 import { cellCenter, cellKey, cellToken, cover, parseKey, type LatLng } from './s2';
-import { isManual, l14Of, l17Of, MARKS, occupies, POI_TYPES, Store, type Mark, type Poi, type PoiType } from './store';
+import { isManual, KEY as DATA_KEY, l14Of, l17Of, MARKS, occupies, POI_TYPES, Store, type Mark, type Poi, type PoiType } from './store';
 
 type Tab = 'candidatos' | 'celdas' | 'ruta' | 'datos';
 type Detail = { kind: 'candidate' | 'poi' | 'stop'; id: string } | { kind: 'cell'; l17: string; at: LatLng };
@@ -469,6 +469,7 @@ function candidateDetail(c: Candidate): HTMLElement[] {
   ];
 }
 
+const isInactive = (p: Poi) => p.type === 'wayspot' && /(STOP|GYM) INACTIVE/.test(p.game ?? '');
 const poiType = (p: Poi) => (p.absent ? `${t(POI_TYPES[p.type])}, ${t('no está en el juego')}` : t(POI_TYPES[p.type]));
 
 function poiDetail(p: Poi): HTMLElement[] {
@@ -477,8 +478,11 @@ function poiDetail(p: Poi): HTMLElement[] {
     h('h2', {}, p.title),
     h('p', { class: 'soft' }, poiType(p)),
     ...(p.game ? [h('p', { class: 'soft small' }, t('Dato de Wayfarer: {game}', { game: p.game }))] : []),
-    ...(p.type === 'wayspot' && /(STOP|GYM) INACTIVE/.test(p.game ?? '')
+    ...(isInactive(p)
       ? [h('div', { class: 'fact' }, h('p', {}, t('Wayfarer la da como inactiva en Pokémon GO, así que ya no cuenta para los gimnasios.')))]
+      : []),
+    ...(p.game === undefined && !isManual(p) && occupies(p)
+      ? [h('p', { class: 'soft small' }, t('No se sabe si está activa: se cargó con un script antiguo. En «Cargar POIs» tienes el nuevo.'))]
       : []),
     goActions(p),
     h(
@@ -616,19 +620,54 @@ const poiRow = (p: Poi, note?: string) =>
     h('span', { class: 'meta' }, [poiType(p), note].filter(Boolean).join(', ')),
   );
 
+const CAPTURE_KEY = 'poi-analyzer.captura';
+interface CaptureLog {
+  at: number;
+  script?: string;
+  total: number;
+  added: number;
+  removed: number;
+  inactive: number;
+}
+
+/** Qué llegó en la última captura y con qué script, para ver a simple vista si algo falla. */
+function lastCapture(): HTMLElement[] {
+  let log: CaptureLog | undefined;
+  try {
+    log = JSON.parse(localStorage.getItem(CAPTURE_KEY) ?? 'null') ?? undefined;
+  } catch {
+    /* registro ilegible: no se enseña */
+  }
+  if (!log) return [];
+  const when = new Date(log.at).toLocaleString(getLang(), { dateStyle: 'short', timeStyle: 'short' });
+  return [
+    h(
+      'div',
+      { class: 'fact', id: 'last-capture' },
+      h('strong', {}, t('Última captura: {when}', { when })),
+      h('p', {}, t('POIs recibidos: {n}. Nuevos: {a}. Quitados: {r}. Inactivos en el juego: {i}.', { n: log.total, a: log.added, r: log.removed, i: log.inactive })),
+      h('p', {}, log.script === SCRIPT_VERSION ? t('Script {v}, al día.', { v: log.script }) : oldScript()),
+    ),
+  ];
+}
+
+const oldScript = () =>
+  t('Llegó de un script antiguo, que no distingue las paradas inactivas. Instala el {v}, borra en Tampermonkey los demás «POI Analyzer», recarga Wayfarer y vuelve a capturar.', { v: SCRIPT_VERSION });
+
 function dataTab(): HTMLElement[] {
   const file = h('input', { type: 'file', accept: '.json,.geojson,.csv,.txt', hidden: true, onchange: () => void importFile(file.files?.[0]) }) as HTMLInputElement;
   return [
     h('h2', {}, t('{n} POIs guardados', { n: store.pois.size })),
     h('p', { class: 'soft' }, t('{n} celdas marcadas a mano y {m} celdas L14 revisadas. Todo se guarda solo en este navegador.', { n: store.occupied.size, m: store.reviewed.size })),
+    ...lastCapture(),
     h('h3', {}, t('Traerlos de Wayfarer')),
     h(
       'ol',
       {},
       h('li', {}, t('Instala la extensión '), link('https://www.tampermonkey.net/', 'Tampermonkey'), t('. En móvil funciona con Firefox para Android.')),
-      h('li', {}, t('Instala el '), link(new URL('wayfarer.user.js', location.href.split('#')[0]).href, t('script de captura')), '.'),
-      h('li', {}, t('Abre el '), link(wayfarerHere(), t('mapa de Wayfarer aquí')), t(' con tu sesión y recorre la zona de cerca.')),
-      h('li', {}, t('Pulsa el botón amarillo que aparece abajo.')),
+      h('li', {}, t('Instala el '), link(new URL(`wayfarer.user.js?v=${SCRIPT_VERSION}`, location.href.split('#')[0]).href, t('script de captura')), '.'),
+      h('li', {}, t('Abre el '), h('a', { href: wayfarerHere(), onclick: openWayfarer }, t('mapa de Wayfarer aquí')), t(' con tu sesión y recorre la zona de cerca.')),
+      h('li', {}, t('Los POIs llegan aquí solos mientras mueves ese mapa.')),
     ),
     h(
       'p',
@@ -655,6 +694,11 @@ function dataTab(): HTMLElement[] {
     ),
     file,
   ];
+}
+
+/** Sin `noopener`: así el script puede pasar los POIs a esta pestaña sin que haya que pulsar nada. */
+function openWayfarer(e: Event): void {
+  if (window.open(wayfarerHere(), 'poi-analyzer-wayfarer')) e.preventDefault();
 }
 
 function wayfarerHere(): string {
@@ -833,13 +877,44 @@ window.addEventListener('hashchange', () => {
   if (code !== null) void receiveRoute(code);
 });
 
-listenForCapture(({ pois, views }) => {
+let session: CaptureLog | undefined;
+listenForCapture(({ pois, views, script }, live) => {
   const { added, removed } = store.applyCapture(pois, reviewedCells(views));
+  const inactive = pois.filter((p) => isInactive(p)).length;
+  // En directo llega una tanda por cada movimiento del mapa: se suman en una sola captura.
+  const prev = live ? session : undefined;
+  const log: CaptureLog = {
+    at: Date.now(),
+    script,
+    total: (prev?.total ?? 0) + pois.length,
+    added: (prev?.added ?? 0) + added,
+    removed: (prev?.removed ?? 0) + removed,
+    inactive: (prev?.inactive ?? 0) + inactive,
+  };
+  session = live ? log : undefined;
+  try {
+    localStorage.setItem(CAPTURE_KEY, JSON.stringify(log));
+  } catch {
+    /* sin espacio: el aviso de guardado ya lo da el almacén */
+  }
+  if (live) {
+    flash(t('Llegan POIs de Wayfarer: {n} nuevos.', { n: log.added }));
+    // Mientras miras Wayfarer, este mapa te sigue; si lo tienes delante, no se mueve solo.
+    const at = views.at(-1);
+    if (document.hidden && at) view.map.jumpTo({ center: [(at.west + at.east) / 2, (at.south + at.north) / 2], zoom: 15 });
+    return refresh();
+  }
   tab = 'datos';
   open(undefined);
   const got = t('Recibidos {n} POIs de Wayfarer, {m} nuevos.', { n: pois.length, m: added });
   flash(removed ? `${got} ${t('Quitados {n} que ya no están.', { n: removed })}` : got);
   if (pois[0]) view.map.jumpTo({ center: pois[0], zoom: 15 });
+});
+
+// Otra pestaña de la app ha guardado cambios: sin esto, esta enseñaría datos viejos y los pisaría.
+window.addEventListener('storage', (e) => {
+  if (e.key === DATA_KEY || e.key === null) store.reload();
+  if (e.key === CAPTURE_KEY) refresh();
 });
 
 // ---------- Versión nueva ----------

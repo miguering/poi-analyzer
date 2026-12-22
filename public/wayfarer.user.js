@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         POI Analyzer para Wayfarer
 // @namespace    poi-analyzer
-// @version      0.3.0
+// @version      0.4.0
 // @description  Envía a POI Analyzer los Wayspots que ya ha cargado tu mapa y guarda como borrador los candidatos que elijas.
 // @match        https://wayfarer.scopely.com/*
 // @updateURL    https://miguering.github.io/poi-analyzer/wayfarer.user.js
@@ -12,7 +12,7 @@
 
 /*
  * Captura: solo escucha las respuestas que la propia página pide mientras mueves el mapa,
- * y no envía nada hasta que pulsas el botón.
+ * y se lo pasa a la pestaña de POI Analyzer. Si no hay ninguna abierta, sale un botón para abrirla.
  * Borradores: guarda uno cada vez que lo pides en POI Analyzer. Para eso hace dos peticiones a
  * Wayfarer con tu sesión y lee la cookie XSRF-TOKEN, que solo se devuelve a Wayfarer.
  * Nunca envía una propuesta: eso lo haces tú.
@@ -22,23 +22,34 @@
 (() => {
   'use strict';
   const APP = 'https://miguering.github.io/poi-analyzer/';
+  const APP_ORIGIN = new URL(APP).origin;
   const ENDPOINT = '/api/v1/vault/mapview/gcs';
   // De lejos, Wayfarer enseña solo una muestra: esas vistas no sirven para dar una celda por vacía.
   const MAX_SPAN = 0.03;
 
+  const VERSION = '0.4.0';
+
   const pois = new Map();
   const views = [];
   let button;
+
+  // Lo que aún no ha llegado a la app. Cada vista va con todos sus POIs, porque la app
+  // entiende que lo que falte dentro de una vista ya no existe.
+  let queue = { pois: new Map(), views: [] };
+  let sending;
+  let app = window.opener;
+  let linked = false;
 
   const inGame = (gmo) =>
     (gmo || [])
       .filter((g) => String(g.gameBrand).toUpperCase() === 'HOLOHOLO')
       .map((g) => ({ entity: String(g.entity).toUpperCase(), status: String(g.status ?? '').trim().toUpperCase() }));
 
-  // Una parada o un gimnasio inactivos no salen en el juego, así que no cuentan como tales.
+  // Mismo criterio que el mapa de Wayfarer: naranja si algún dato es ACTIVE y blanco si no.
+  // Una parada o un gimnasio en blanco no salen en el juego, así que no cuentan como tales.
   // Los nodos energéticos sí: rotan, y estar inactivo es parte de su ciclo.
   const typeOf = (games) => {
-    const live = games.filter((g) => g.status !== 'INACTIVE').map((g) => g.entity);
+    const live = games.filter((g) => g.status === 'ACTIVE').map((g) => g.entity);
     if (live.some((e) => e.includes('GYM'))) return 'gym';
     if (live.some((e) => e.includes('STOP'))) return 'stop';
     if (games.some((g) => g.entity.includes('POWER'))) return 'powerspot';
@@ -55,21 +66,26 @@
       if (!Array.isArray(data)) return;
       for (const p of data.flatMap((c) => c.pois || [])) {
         if (!p.poiId || !Number.isFinite(p.latE6) || !Number.isFinite(p.lngE6)) continue;
-        pois.set(p.poiId, {
+        const poi = {
           id: p.poiId,
           title: p.title || 'Sin nombre',
           lat: p.latE6 / 1e6,
           lng: p.lngE6 / 1e6,
           type: typeOf(inGame(p.gmo)),
           game: inGame(p.gmo).map((g) => `${g.entity} ${g.status}`.trim()).join(', '),
-        });
+        };
+        pois.set(poi.id, poi);
+        queue.pois.set(poi.id, poi);
       }
       const [north, east] = pair(u.searchParams.get('ne'));
       const [south, west] = pair(u.searchParams.get('sw'));
       if ([north, east, south, west].every(Number.isFinite) && north - south <= MAX_SPAN) {
-        views.push({ south, west, north, east });
+        const view = { south, west, north, east };
+        views.push(view);
+        queue.views.push(view);
       }
       render();
+      flush();
     } catch (e) {
       console.warn('POI Analyzer no entendió la respuesta', e);
     }
@@ -94,7 +110,36 @@
     return realOpen.call(this, method, url, ...rest);
   };
 
-  const payload = () => ({ pois: [...pois.values()], views });
+  const pack = (list, seen) => ({ script: VERSION, pois: [...list.values()], views: seen });
+  const payload = () => pack(pois, views);
+
+  /** Pasa a la app lo nuevo sin que haya que pulsar nada. Si no contesta, se guarda para luego. */
+  function flush() {
+    if (sending || !app || app.closed || !queue.pois.size) return;
+    const batch = queue;
+    queue = { pois: new Map(), views: [] };
+    sending = {
+      timer: setTimeout(() => {
+        sending = undefined;
+        linked = false;
+        queue = { pois: new Map([...batch.pois, ...queue.pois]), views: [...batch.views, ...queue.views] };
+        render();
+      }, 5000),
+    };
+    app.postMessage({ type: 'poi-analyzer:pois', live: true, capture: pack(batch.pois, batch.views) }, APP_ORIGIN);
+  }
+
+  window.addEventListener('message', (e) => {
+    if (e.origin !== APP_ORIGIN) return;
+    if (e.data?.type === 'poi-analyzer:ready') app = e.source;
+    if (e.data?.type !== 'poi-analyzer:ok') return;
+    app = e.source;
+    linked = true;
+    clearTimeout(sending?.timer);
+    sending = undefined;
+    render();
+    flush();
+  });
 
   function download() {
     const a = document.createElement('a');
@@ -105,8 +150,9 @@
   }
 
   function send() {
-    const origin = new URL(APP).origin;
-    const app = window.open(`${APP}#recibir`, 'poi-analyzer');
+    if (linked && app && !app.closed) return app.focus();
+    const origin = APP_ORIGIN;
+    const opened = window.open(`${APP}#recibir`, 'poi-analyzer');
     let done = false;
     const onMessage = (e) => {
       if (e.origin !== origin) return;
@@ -123,7 +169,15 @@
     setTimeout(() => {
       window.removeEventListener('message', onMessage);
       if (!done) download();
-    }, app ? 15000 : 0);
+    }, opened ? 15000 : 0);
+  }
+
+  // La versión 0.1 se llamaba de otra forma, y Tampermonkey la deja instalada junto a esta.
+  // Su botón cae justo encima del nuestro y manda datos sin el estado de cada parada.
+  function dropOldButtons() {
+    for (const b of document.querySelectorAll('body > button')) {
+      if (b !== button && /POI Analyzer$/.test(b.textContent)) b.remove();
+    }
   }
 
   function render() {
@@ -137,16 +191,19 @@
         'box-shadow:0 4px 16px #0006;cursor:pointer';
       button.addEventListener('click', send);
       document.body.append(button);
+      dropOldButtons();
+      new MutationObserver(dropOldButtons).observe(document.body, { childList: true });
     }
-    button.textContent = /^(es|ca|gl|eu)/i.test(navigator.language)
-      ? `Enviar ${pois.size} POIs a POI Analyzer`
-      : `Send ${pois.size} POIs to POI Analyzer`;
+    const spanish = /^(es|ca|gl|eu)/i.test(navigator.language);
+    const text = linked
+      ? spanish ? `${pois.size} POIs pasados a POI Analyzer` : `${pois.size} POIs sent to POI Analyzer`
+      : spanish ? `Enviar ${pois.size} POIs a POI Analyzer` : `Send ${pois.size} POIs to POI Analyzer`;
+    button.textContent = `${text} (${VERSION})`;
   }
 
   // ---------- Borradores ----------
 
   const DRAFT = '/api/v1/vault/submit/draft';
-  const APP_ORIGIN = new URL(APP).origin;
   let saving = false;
 
   const isPlace = (p) => Number.isFinite(p?.lat) && Number.isFinite(p?.lng) && Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180;

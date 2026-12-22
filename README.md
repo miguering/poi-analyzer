@@ -28,7 +28,7 @@ Los textos se escriben en español con `t('...')` y su traducción inglesa va en
 
 ## POIs existentes
 
-`public/wayfarer.user.js` es un script para Tampermonkey. Escucha las respuestas que el mapa de Wayfarer ya pide en tu navegador y, cuando pulsas su botón, pasa los POIs a la app. Las condiciones de Scopely prohíben extraer su contenido, así que puede haber sanciones a la cuenta.
+`public/wayfarer.user.js` es un script para Tampermonkey. Escucha las respuestas que el mapa de Wayfarer ya pide en tu navegador y pasa los POIs a la app mientras mueves ese mapa. Si no hay ninguna pestaña de la app abierta, sale un botón para abrirla. Las condiciones de Scopely prohíben extraer su contenido, así que puede haber sanciones a la cuenta.
 
 Una celda L14 solo se da por revisada si se ha visto entera y de cerca en Wayfarer, o si la marcas a mano. Sin eso, la app no afirma que una celda esté libre.
 

@@ -78,6 +78,18 @@ describe('almacén', () => {
     expect(s.count(L14)).toBe(2);
   });
 
+  it('un dato sin estado no pisa el estado conocido, y otra pestaña se pone al día', () => {
+    const m = memory();
+    const s = new Store(m);
+    const other = new Store(m);
+    s.addPois([{ ...poi(0, 'wayspot', 'a'), game: 'POKESTOP INACTIVE' }]);
+    s.addPois([poi(0, 'stop', 'a')]);
+    expect(s.count(L14)).toBe(0);
+    s.addPois([poi(1, 'stop', 'b')]);
+    other.reload();
+    expect(other.count(L14)).toBe(1);
+  });
+
   it('el desglose de una celda suma lo mismo que su recuento', () => {
     const s = new Store(memory());
     s.addPois([poi(0), poi(0, 'gym'), poi(1, 'powerspot'), poi(3, 'wayspot')]);
