@@ -18,7 +18,7 @@
   const APP = 'https://miguering.github.io/poi-analyzer/';
   const ENDPOINT = '/api/v1/vault/mapview/gcs';
   // De lejos, Wayfarer enseña solo una muestra: esas vistas no sirven para dar una celda por vacía.
-  const MAX_SPAN = 0.06;
+  const MAX_SPAN = 0.03;
 
   const pois = new Map();
   const views = [];

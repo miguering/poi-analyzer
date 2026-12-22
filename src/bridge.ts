@@ -15,7 +15,7 @@ export function listenForCapture(onCapture: (c: Capture) => void): void {
     (e.source as Window | null)?.postMessage({ type: 'poi-analyzer:ok' }, WAYFARER);
   });
   const ready = () => {
-    if (location.hash === '#recibir') window.opener?.postMessage({ type: 'poi-analyzer:ready' }, WAYFARER);
+    if (/^#recibir\b/.test(location.hash)) window.opener?.postMessage({ type: 'poi-analyzer:ready' }, WAYFARER);
   };
   window.addEventListener('hashchange', ready);
   ready();
