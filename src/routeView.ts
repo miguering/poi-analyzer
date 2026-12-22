@@ -2,7 +2,7 @@ import { h, link } from './dom';
 import { Drafter, type DraftOutcome, type DraftResult } from './drafts';
 import { t } from './i18n';
 import { locate, warmLocation } from './location';
-import { directionsUrl, encodeRoute, GOOGLE_MAX, googleRouteUrl, length, sortRoute, toKml, type Stop } from './route';
+import { directionsUrl, encodeRoute, isOwn, GOOGLE_MAX, googleRouteUrl, length, sortRoute, toKml, type Stop } from './route';
 import type { LatLng } from './s2';
 import type { Store } from './store';
 
@@ -22,6 +22,7 @@ export interface RouteContext {
   outcome: (at: LatLng) => HTMLElement;
   /** Without it, as in Chrome on Android, drafts are finished by hand. */
   hasScript: () => boolean;
+  move: (s: Stop) => void;
 }
 
 /** Synchronous on purpose: opening another tab takes the focus away and clipboard.writeText can fail. */
@@ -96,7 +97,7 @@ export function createRouteView(ctx: RouteContext) {
       h(
         'button',
         { type: 'button', onclick: () => ctx.open(s.id) },
-        h('span', { class: 'order' }, i === undefined ? '✓' : String(i + 1)),
+        h('span', { class: isOwn(s) ? 'order own' : 'order' }, i !== undefined ? String(i + 1) : s.draft || store.marks.has(s.id) ? '✓' : ''),
         h('span', { class: 'name' }, s.title),
         s.draft && i !== undefined && h('span', { class: 'meta' }, t('draft saved')),
       ),
@@ -106,7 +107,9 @@ export function createRouteView(ctx: RouteContext) {
     const stops = store.stops('pending');
     const done = store.stops('proposed');
     const drafts = store.drafts().filter((s) => store.marks.get(s.id) !== 'pending');
+    const own = store.own().filter((s) => !s.draft && !store.marks.has(s.id));
     const others = [
+      ...(own.length ? [h('h3', {}, t('Your spots')), h('ul', { class: 'list numbered' }, ...own.map((s) => row(s)))] : []),
       ...(drafts.length ? [h('h3', {}, t('Drafts in Wayfarer')), h('ul', { class: 'list numbered' }, ...drafts.map((s) => row(s)))] : []),
       ...(done.length
         ? [h('details', { id: 'proposed' }, h('summary', {}, t('Already submitted ({n})', { n: done.length })), h('ul', { class: 'list numbered' }, ...done.map((s) => row(s))))]
@@ -116,7 +119,7 @@ export function createRouteView(ctx: RouteContext) {
       return [
         h('h2', {}, t('No favourites yet')),
         h('p', {}, t('Save the places you want to visit and photograph here. You can then sort them by distance, open the route in Google Maps and send them to your phone.')),
-        h('p', { class: 'soft' }, t('To add one, open a candidate and press its star, or tap any point on the map.')),
+        h('p', { class: 'soft' }, t('To add one, open a candidate and press its star. If it is not on the map, use “Propose a stop”.')),
         ...others,
       ];
     }
@@ -168,6 +171,7 @@ export function createRouteView(ctx: RouteContext) {
 
   /** Id of the place being sent without the script, whose steps are on screen. */
   let byHand: string | undefined;
+  const isUntitled = (s: Stop) => s.title === t('New spot');
   const isDraft = (id: string) => !!store.route.find((x) => x.id === id)?.draft;
   const coords = (p: LatLng) => `${p.lat.toFixed(6)}, ${p.lng.toFixed(6)}`;
 
@@ -179,6 +183,11 @@ export function createRouteView(ctx: RouteContext) {
     const now = () => store.route.find((x) => x.id === s.id) ?? s;
     const start = () => {
       problem = undefined;
+      if (isUntitled(now())) {
+        flash(t('Write the title first.'));
+        document.getElementById('stop-title')?.focus();
+        return;
+      }
       if (ctx.hasScript()) {
         void drafter.create(now());
       } else {
@@ -263,13 +272,29 @@ export function createRouteView(ctx: RouteContext) {
       id: 'stop-title',
       class: 'field title',
       'aria-label': t('Title for Wayfarer'),
+      placeholder: t('Title of the place'),
+      autocomplete: 'off',
       oninput: () => store.updateStop(s.id, { title: name.value.trim() || s.title }),
     }) as HTMLInputElement;
     // As a property, not an attribute: typing then does not force the panel to repaint.
-    name.value = s.title;
+    name.value = isUntitled(s) ? '' : s.title;
     return [
       name,
       ctx.outcome(s),
+      ...(isOwn(s)
+        ? [
+            h(
+              'div',
+              { class: 'actions' },
+              button('move', t('Move'), () => ctx.move(s)),
+              button('delete', t('Delete'), () => {
+                if (!confirm(t('Delete this spot?'))) return;
+                store.removeStop(s.id);
+                ctx.open(undefined);
+              }),
+            ),
+          ]
+        : []),
       ...sendStatus(s),
       h(
         'details',

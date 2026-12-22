@@ -8,6 +8,10 @@ export interface Stop extends LatLng {
   draft?: boolean;
 }
 
+/** Placed by the user, not taken from OpenStreetMap. The first ones were saved as “punto”. */
+export const OWN_ID = 'own/';
+export const isOwn = (s: Pick<Stop, 'id'>) => s.id.startsWith(OWN_ID) || s.id.startsWith('punto/');
+
 /** Google allows 9 waypoints plus the destination. */
 export const GOOGLE_MAX = 10;
 const TITLE_MAX = 200;

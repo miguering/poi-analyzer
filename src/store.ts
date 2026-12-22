@@ -1,5 +1,5 @@
 import { upgradeMarks } from './legacy';
-import { parseStop, type Stop } from './route';
+import { isOwn, OWN_ID, parseStop, type Stop } from './route';
 import { cellAt, cellKey, distance, parent, parseKey, type LatLng } from './s2';
 
 export type PoiType = 'stop' | 'gym' | 'powerspot' | 'wayspot';
@@ -223,6 +223,25 @@ export class Store {
   drafts(): Stop[] {
     return this.route.filter((s) => s.draft && this.marks.get(s.id) !== 'proposed');
   }
+  /** What the user has placed on the map stays until deleted, favourite or not. */
+  own(): Stop[] {
+    return this.route.filter(isOwn);
+  }
+  addOwn(title: string, { lat, lng }: LatLng): Stop {
+    const stop = { id: `${OWN_ID}${Date.now().toString(36)}`, title, lat, lng };
+    this.addStop(stop);
+    this.commit();
+    return stop;
+  }
+  moveOwn(id: string, { lat, lng }: LatLng): void {
+    this.route = this.route.map((s) => (s.id === id ? { ...s, lat, lng } : s));
+    this.commit();
+  }
+  removeStop(id: string): void {
+    this.marks.delete(id);
+    this.route = this.route.filter((s) => s.id !== id);
+    this.commit();
+  }
   /** Puts these stops first and in this order. */
   reorder(first: Stop[]): void {
     const ids = new Set(first.map((s) => s.id));
@@ -291,7 +310,7 @@ export class Store {
   }
   private inRoute(s: Stop): boolean {
     const mark = this.marks.get(s.id);
-    return mark === 'pending' || mark === 'proposed' || !!s.draft;
+    return mark === 'pending' || mark === 'proposed' || !!s.draft || isOwn(s);
   }
   private addStop({ id, title, lat, lng, draft }: Stop): void {
     if (this.route.some((s) => s.id === id)) return;

@@ -1,6 +1,7 @@
 import {
   GeolocateControl,
   Map as MapLibre,
+  Marker,
   NavigationControl,
   ScaleControl,
   setWorkerUrl,
@@ -15,7 +16,7 @@ import type { Candidate, CellSummary } from './analysis';
 import { t } from './i18n';
 import { isDark, KEYS, type Settings } from './settings';
 import { cellCenter, cellRing, parseKey, type Bounds, type LatLng } from './s2';
-import type { Stop } from './route';
+import { isOwn, type Stop } from './route';
 import type { Mark, Poi, PoiType } from './store';
 
 setWorkerUrl(new URL(workerUrl, location.href).href);
@@ -103,6 +104,11 @@ const opacity = (low: number): ExpressionSpecification => [
   1,
 ];
 
+/** Places put by the user, unlike those of OpenStreetMap. */
+const OWN_COLOR = '#7a3fd0';
+/** Height of the middle of what is seen of the map: on a phone the sheet covers the bottom. */
+const PIN_Y = () => (matchMedia('(max-width: 760px)').matches ? 0.3 : 0.5);
+
 export const POI_COLORS: Record<PoiType, string> = { stop: '#1677d2', gym: '#d63b2f', powerspot: '#b02a9c', wayspot: '#6b7780' };
 
 /** Existing POIs are diamonds and candidates are circles: told apart without relying on colour. */
@@ -133,8 +139,9 @@ export class MapView {
   private lines: 'light' | 'dark' = 'dark';
   /** The current basemap depends on a key that may fail. */
   private keyed = false;
+  private placing: { to: (at: LatLng) => void; end: () => void } | undefined;
 
-  constructor(settings: Settings, start: Start, onMove: () => void, onHit: (hit: Hit) => void, onBasemapDenied: () => void) {
+  constructor(settings: Settings, start: Start, onMove: () => void, onHit: (hit: Hit, at: LatLng) => void, onBasemapDenied: () => void) {
     this.map = new MapLibre({
       container: 'map',
       ...start,
@@ -187,7 +194,7 @@ export class MapView {
         if (!best || d < best.d) best = { d, hit: { kind, id: String(f.properties.id) } };
       }
       const { lat, lng } = e.lngLat.wrap();
-      onHit(best?.hit ?? { kind: 'point', at: { lat, lng } });
+      onHit(best?.hit ?? { kind: 'point', at: { lat, lng } }, { lat, lng });
     });
   }
 
@@ -210,10 +217,55 @@ export class MapView {
     });
   }
 
+  /**
+   * Places a point by hand. With a finger the pin stays still and the map moves under it, which is
+   * more precise than dragging it; with a mouse, the pin itself is dragged.
+   */
+  startPlacing(at: LatLng, onChange: (at: LatLng) => void): void {
+    this.stopPlacing();
+    this.goTo(at, Math.max(this.zoom, 18));
+    const box = this.map.getContainer();
+    if (matchMedia('(max-width: 760px), (pointer: coarse)').matches) {
+      const pin = Object.assign(document.createElement('div'), { id: 'pin' });
+      pin.style.top = `${PIN_Y() * 100}%`;
+      box.append(pin);
+      const tell = () => onChange(this.map.unproject([box.clientWidth / 2, box.clientHeight * PIN_Y()]).wrap());
+      this.map.on('move', tell);
+      this.placing = {
+        to: (p) => this.goTo(p, this.zoom),
+        end: () => {
+          this.map.off('move', tell);
+          pin.remove();
+        },
+      };
+      return;
+    }
+    const marker = new Marker({ color: OWN_COLOR, draggable: true, scale: 1.3 }).setLngLat(at).addTo(this.map);
+    marker.on('drag', () => onChange(marker.getLngLat().wrap()));
+    this.placing = {
+      to: (p) => {
+        marker.setLngLat(p);
+        onChange(p);
+      },
+      end: () => marker.remove(),
+    };
+  }
+  /** Middle of what is seen of the map. */
+  get middle(): LatLng {
+    const box = this.map.getContainer();
+    return this.map.unproject([box.clientWidth / 2, box.clientHeight / 2]).wrap();
+  }
+  placeAt(at: LatLng): void {
+    this.placing?.to(at);
+  }
+  stopPlacing(): void {
+    this.placing?.end();
+    this.placing = undefined;
+  }
+
   goTo(p: LatLng, zoom = Math.max(this.zoom, 17)): void {
     // The sheet covers the bottom of a phone.
-    const phone = matchMedia('(max-width: 760px)').matches;
-    this.map.easeTo({ center: p, zoom, offset: phone ? [0, -innerHeight * 0.2] : [0, 0] });
+    this.map.easeTo({ center: p, zoom, offset: [0, this.map.getContainer().clientHeight * (PIN_Y() - 0.5)] });
   }
 
   private set(id: SourceId, features: GeoJSON.Feature[]): void {
@@ -277,13 +329,13 @@ export class MapView {
   }
 
   /** A line between stops, with their number on top of each one. */
-  drawRoute(stops: Stop[]): void {
+  drawRoute(stops: Stop[], own: Stop[]): void {
     const path: GeoJSON.Feature = {
       type: 'Feature',
       geometry: { type: 'LineString', coordinates: stops.map((s) => [s.lng, s.lat]) },
       properties: {},
     };
-    this.set('route', [...(stops.length > 1 ? [path] : []), ...stops.map((s, i) => point(s, { id: s.id, order: String(i + 1) }))]);
+    this.set('route', [...(stops.length > 1 ? [path] : []), ...own.map((s) => point(s, { id: s.id, order: '', own: true })), ...stops.map((s, i) => point(s, { id: s.id, order: String(i + 1), own: isOwn(s) }))]);
   }
 
   select(cell: string | undefined, at?: LatLng): void {
@@ -346,13 +398,13 @@ export class MapView {
       source: 'candidates',
       layout: { 'circle-sort-key': ['get', 'rank'] },
       paint: {
-        'circle-color': ['match', ['get', 'level'], 'high', '#0b8f6a', 'medium', '#e08a00', 'no', '#b8483f', '#7b8a94'],
+        'circle-color': ['match', ['get', 'level'], 'high', '#0b8f6a', 'medium', '#e08a00', 'no', '#b8483f', this.lines === 'light' ? '#c3cfd6' : '#7b8a94'],
         'circle-radius': [
           'interpolate',
           ['linear'],
           ['zoom'],
           14,
-          ['match', ['get', 'level'], 'high', 4, 'medium', 3, 1.4],
+          ['match', ['get', 'level'], 'high', 4, 'medium', 3, 1.6],
           16,
           ['match', ['get', 'level'], 'high', 7, 'medium', 5.75, 3],
           18,
@@ -361,7 +413,7 @@ export class MapView {
         'circle-stroke-color': ['match', ['get', 'mark'], 'pending', '#ffc145', 'proposed', '#1677d2', '#ffffff'],
         // The doubtful ones start as faint specks, so as not to cover the rest, and gain presence up close.
         'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 15, stroke(0), 17, stroke(1.2)],
-        'circle-opacity': ['interpolate', ['linear'], ['zoom'], 14.5, opacity(0.55), 17, opacity(1)],
+        'circle-opacity': ['interpolate', ['linear'], ['zoom'], 14.5, opacity(0.7), 17, opacity(1)],
       },
     });
     m.addLayer({
@@ -419,7 +471,11 @@ export class MapView {
       type: 'circle',
       source: 'route',
       filter: ['==', ['geometry-type'], 'Point'],
-      paint: { 'circle-radius': 12, 'circle-color': '#ffc145', 'circle-stroke-color': '#14342f', 'circle-stroke-width': 2 },
+      paint: { 'circle-radius': ['case', ['==', ['get', 'order'], ''], 9, 12],
+        'circle-color': ['case', ['get', 'own'], OWN_COLOR, '#ffc145'],
+        'circle-stroke-color': ['case', ['get', 'own'], '#ffffff', '#14342f'],
+        'circle-stroke-width': 2,
+      },
     });
     m.addLayer({
       id: 'route-order',
@@ -427,7 +483,7 @@ export class MapView {
       source: 'route',
       filter: ['==', ['geometry-type'], 'Point'],
       layout: { 'text-field': ['get', 'order'], 'text-font': font, 'text-size': 13, 'text-allow-overlap': true, 'text-ignore-placement': true },
-      paint: { 'text-color': '#14342f' },
+      paint: { 'text-color': ['case', ['get', 'own'], '#ffffff', '#14342f'] },
     });
     m.addLayer({
       id: 'selected-line',

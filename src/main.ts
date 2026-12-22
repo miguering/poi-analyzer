@@ -9,7 +9,7 @@ import { CAPTURE_KEY, createLoadView } from './loadView';
 import { MapView, POI_COLORS, type Hit } from './map';
 import { firstVisit, saveView, startView } from './start';
 import { PlaceLoader, type LoaderState } from './overpass';
-import { decodeRoute, directionsUrl, type Stop } from './route';
+import { decodeRoute, directionsUrl } from './route';
 import { createRouteView } from './routeView';
 import { gymsFor, POWERSPOT_MIN_M, toNextGym } from './rules';
 import { SchoolIndex } from './schools';
@@ -17,7 +17,7 @@ import { cellCenter, cellKey, cellToken, cover, parseKey, type LatLng } from './
 import { isInactive, isManual, KEY as DATA_KEY, l14Of, l17Of, MARKS, occupies, POI_TYPES, Store, type Mark, type Poi, type PoiType } from './store';
 
 type Tab = 'candidates' | 'cells' | 'favourites' | 'show' | 'layer' | 'load' | 'look';
-type Detail = { kind: 'candidate' | 'poi' | 'stop'; id: string } | { kind: 'cell'; l17: string; at: LatLng };
+type Detail = { kind: 'candidate' | 'poi' | 'stop'; id: string } | { kind: 'cell'; l17: string; at: LatLng } | { kind: 'place'; at: LatLng; id?: string };
 
 const MIN_LOAD_ZOOM = 14;
 /** There are thousands of doubtful ones: from further away they are only noise. */
@@ -91,6 +91,7 @@ const routeView = createRouteView({
   saveFile,
   outcome: (at) => h('div', {}, ...schoolWarning(at), outcome(at, l17Of(at))),
   hasScript: () => source.state !== 'missing',
+  move: (s) => startPlacing(s, s.id),
 });
 
 const loadView = createLoadView({
@@ -147,7 +148,10 @@ function draw(): void {
   const shown = view.zoom < 13 ? [] : [...candidates.values()].filter((c) => near(c) && matches(c, filters, store) && (c.verdict.level !== 'low' || view.zoom >= DOUBTFUL_ZOOM));
   view.drawCandidates(shown, store.marks, (k) => store.isOccupied(k));
   view.drawPois(view.zoom < 11.5 ? [] : [...store.pois.values()].filter((p) => near(p) && !hiddenPois.has(shownType(p))));
-  view.drawRoute(store.stops('pending'));
+  view.drawRoute(
+    store.stops('pending'),
+    store.own().filter((s) => store.marks.get(s.id) !== 'pending'),
+  );
   visible = shown.filter((c) => c.lat >= b.south && c.lat <= b.north && c.lng >= b.west && c.lng <= b.east);
 }
 
@@ -185,19 +189,22 @@ function renderHint(): void {
     }
     hint.hidden = !wide.matches && (!panel.hidden || !menu.hidden);
   };
+  $('propose').hidden = view.zoom < MIN_LOAD_ZOOM || detail?.kind === 'place' || (!wide.matches && (!panel.hidden || !menu.hidden));
   if (view.zoom < MIN_LOAD_ZOOM) return say('zoom', t('Zoom in or search for your city.'), t('Search'), () => showMenu(true, '#city'));
   if (game.state === 'limit') return say('limit', t('The game map has rejected the requests. It is best to wait a while before trying again.'), t('Retry'), () => game.retry());
   if (game.state === 'failed') return say('failed', t('The stops and gyms of this area could not be loaded.'), t('Retry'), () => game.retry());
   hint.hidden = true;
 }
 
-function onHit(hit: Hit): void {
+function onHit(hit: Hit, at: LatLng): void {
+  if (detail?.kind === 'place') return view.placeAt(at);
   open(hit.kind === 'point' ? { kind: 'cell', l17: l17Of(hit.at), at: hit.at } : hit, false);
 }
 
 const stopOf = (id: string) => store.route.find((s) => s.id === id);
 
 function open(d: Detail | undefined, move = true): void {
+  if (d?.kind !== 'place') view.stopPlacing();
   detail = d;
   let at: LatLng | undefined;
   if (d?.kind === 'candidate') at = candidates.get(d.id);
@@ -235,6 +242,7 @@ function render(): void {
   if (c) body = candidateDetail(c);
   else if (p) body = poiDetail(p);
   else if (s) body = routeView.detail(s);
+  else if (detail?.kind === 'place') body = placeDetail(detail.at, detail.id);
   else if (detail?.kind === 'cell') body = cellDetail(detail.l17, detail.at);
   else if (screen) body = { candidates: candidatesTab, cells: cellsTab, favourites: routeView.tab, show: showTab, layer: layerTab, look: lookTab, load: loadView.tab }[screen]();
   else body = [];
@@ -553,7 +561,7 @@ function cellDetail(l17: string, at: LatLng): HTMLElement[] {
       h('div', { class: 'actions' }, ...(Object.keys(POI_TYPES) as PoiType[]).map((k) => button(`add-${k}`, t(POI_TYPES[k]), () => add(k)))),
       h('p', { class: 'soft small' }, `S2 L17 ${cellToken(parseKey(l17))}, L14 ${cellToken(parseKey(l14))}`),
     ),
-    foot(button('add-stop', `☆ ${t('Save this spot')}`, () => addStop(at)), directions(at)),
+    foot(button('propose-here', t('Propose a stop here'), () => startPlacing(at), { class: 'main' }), directions(at)),
   ];
 }
 
@@ -596,10 +604,57 @@ function countedList(l14: string): HTMLElement {
   );
 }
 
-function addStop(at: LatLng): void {
-  const stop: Stop = { id: `punto/${at.lat.toFixed(6)},${at.lng.toFixed(6)}`, title: t('New spot'), lat: at.lat, lng: at.lng };
-  store.setMark(stop.id, 'pending', stop);
-  open({ kind: 'stop', id: stop.id }, false);
+/** The user chooses the exact point, for places that OpenStreetMap does not have. */
+function startPlacing(at: LatLng, id?: string): void {
+  const start = { lat: at.lat, lng: at.lng };
+  open({ kind: 'place', at: start, id }, false);
+  let waiting = false;
+  view.startPlacing(start, ({ lat, lng }) => {
+    if (detail?.kind !== 'place') return;
+    detail.at = { lat, lng };
+    if (waiting) return;
+    waiting = true;
+    requestAnimationFrame(() => {
+      waiting = false;
+      if (detail?.kind !== 'place') return;
+      view.select(l17Of(detail.at));
+      render();
+    });
+  });
+  view.select(l17Of(start));
+}
+
+function placeDetail(at: LatLng, id?: string): HTMLElement[] {
+  const l17 = l17Of(at);
+  const n = store.count(l14Of(l17));
+  const near = store.nearest(at);
+  const known = store.reviewed.has(l14Of(l17));
+  const done = () => {
+    // Not `at`: while the texts stay the same, this button is still the one painted for an earlier point.
+    if (detail?.kind !== 'place') return;
+    const spot = { lat: Number(detail.at.lat.toFixed(6)), lng: Number(detail.at.lng.toFixed(6)) };
+    const draft = id !== undefined && !!stopOf(id)?.draft;
+    if (id !== undefined) store.moveOwn(id, spot);
+    open({ kind: 'stop', id: id ?? store.addOwn(t('New spot'), spot).id }, false);
+    if (draft) flash(t('Moved here. The draft in Wayfarer stays where it was.'));
+    else if (id === undefined && wide.matches) document.getElementById('stop-title')?.focus();
+  };
+  return [
+    h('h2', {}, t('Choose the exact spot')),
+    h('p', { class: 'soft' }, matchMedia('(max-width: 760px), (pointer: coarse)').matches ? t('Move the map until the pin is in place.') : t('Drag the pin or click on the map.')),
+    h(
+      'dl',
+      { id: 'place-cells' },
+      h('dt', {}, t('L17 cell')),
+      h('dd', {}, store.isOccupied(l17) ? t('taken') : known ? t('free') : t('not reviewed')),
+      h('dt', {}, t('L14 cell')),
+      h('dd', {}, `${t('PokéStops and gyms: {n}', { n })}. ${known ? `${missingText(toNextGym(n))}.` : ''}`),
+    ),
+    ...schoolWarning(at),
+    ...(near && near.meters < 20 ? [h('div', { class: 'fact' }, h('strong', {}, t('Possible duplicate')), h('p', {}, t('“{name}” is {m} m away.', { name: near.poi.title, m: Math.round(near.meters) })))] : []),
+    outcome(at, l17),
+    foot(button('place-done', id === undefined ? t('Put it here') : t('Move it here'), done, { class: 'main' })),
+  ];
 }
 
 const poiRow = (p: Poi, note?: string) =>
@@ -727,7 +782,7 @@ function renderMenu(): void {
       h('span', { class: 'value' }, value),
       h('span', { class: 'glyph', 'aria-hidden': 'true' }, '›'),
     );
-  const places = new Set([...store.stops('pending'), ...store.drafts()].map((s) => s.id)).size;
+  const places = new Set([...store.stops('pending'), ...store.drafts(), ...store.own()].map((s) => s.id)).size;
   const rows = [
     h('h3', {}, t('Places')),
     go('favourites', '★', t('Favourites and drafts'), places ? String(places) : ''),
@@ -764,6 +819,7 @@ wide.addEventListener('change', () => {
   render();
 });
 $('scrim').addEventListener('click', () => showMenu(false));
+$('propose').addEventListener('click', () => startPlacing(view.middle));
 $('retry').addEventListener('click', () => {
   retries = 0;
   places.retry(view.bounds);
@@ -797,6 +853,7 @@ function translatePage(): void {
   label('close', t('Close'));
   label('back', t('Back'));
   label('progress', t('Searching for candidates in this area.'));
+  $('propose').textContent = `＋ ${t('Propose a stop')}`;
   $('retry').textContent = t('Load missing candidates');
 }
 translatePage();

@@ -133,6 +133,18 @@ describe('store', () => {
     expect(s.route).toEqual([]);
   });
 
+  it('keeps the spots placed by hand until they are deleted', () => {
+    const disk = memory();
+    const s = new Store(disk);
+    const { id } = s.addOwn('Corner', { lat: 36.75, lng: -3.52 });
+    s.setMark(id, 'pending');
+    s.setMark(id, undefined);
+    s.moveOwn(id, { lat: 36.76, lng: -3.5 });
+    expect(new Store(disk).own()).toEqual([{ id, title: 'Corner', lat: 36.76, lng: -3.5 }]);
+    s.removeStop(id);
+    expect(new Store(disk).own()).toEqual([]);
+  });
+
   it('adopts old marks and does not reopen what was already proposed', () => {
     const s = new Store(memory());
     const at = (id: string) => ({ id, title: id, lat: 36.75, lng: -3.52 });
