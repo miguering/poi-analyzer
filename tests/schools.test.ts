@@ -34,6 +34,7 @@ describe('school grounds', () => {
   it('ignores universities, academies and campuses with no school for minors', () => {
     const campus = way(1, { landuse: 'education' });
     expect(index([way(1, { amenity: 'university', building: 'school' })]).at(at(50, 50))).toBeUndefined();
+    expect(index([way(1, { building: 'school' })], [place(20, 20, { amenity: 'music_school' })]).at(at(50, 50))).toBeUndefined();
     expect(index([campus]).at(at(50, 50))).toBeUndefined();
     expect(index([campus], [place(20, 20, { amenity: 'school' })]).at(at(50, 50))).toBeDefined();
     expect(index([campus], [place(20, 20, { amenity: 'school' }), place(30, 30, { amenity: 'university' })]).at(at(50, 50))).toBeUndefined();

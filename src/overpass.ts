@@ -15,7 +15,7 @@ export interface Area {
 /** Fixed tiles make each area be requested once and reused. */
 const TILE_ZOOM = 14;
 const TTL = 14 * 24 * 3600 * 1000;
-const CACHE_VERSION = 'v2';
+const CACHE_VERSION = 'v3';
 /**
  * The main server (overpass-api.de) asks websites and apps not to use it, so
  * open instances are used. Dresel splits the world by continent and returns

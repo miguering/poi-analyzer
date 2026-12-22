@@ -8,6 +8,8 @@ import type { LatLng } from './s2';
  */
 const MINORS = /^(school|kindergarten|childcare)$/;
 const ADULTS = /^(college|university)$/;
+/** `building=school` is also used for the premises of these. */
+const OTHER_TEACHING = /^(college|university|language_school|music_school|prep_school|driving_school)$/;
 /** The fence belongs to the school, and hand-drawn outlines are off by a little. */
 const MARGIN_M = 2;
 
@@ -60,6 +62,7 @@ export function isInside(p: LatLng, { lines }: Pick<School, 'lines'>): boolean {
 export function parseSchools(elements: RawArea[], places: (LatLng & { tags: Tags })[]): School[] {
   const schools: School[] = [];
   const campuses: School[] = [];
+  const has = (area: School, test: RegExp) => places.some((p) => test.test(p.tags.amenity ?? '') && isInside(p, area));
   for (const { type, id, tags = {}, geometry, members } of elements) {
     if (!geometry && !members) continue;
     const { amenity = '', building = '' } = tags;
@@ -74,12 +77,14 @@ export function parseSchools(elements: RawArea[], places: (LatLng & { tags: Tags
       if (!isClosed(lines[0])) continue;
     }
     lines = lines.filter((l) => l.length > 1);
-    if (lines.length) (minors ? schools : campuses).push({ id: `${type}/${id}`, name: tags.name ?? '', lines });
+    if (!lines.length) continue;
+    const area = { id: `${type}/${id}`, name: tags.name ?? '', lines };
+    if (!minors) campuses.push(area);
+    else if (amenity || has(area, MINORS) || !has(area, OTHER_TEACHING)) schools.push(area);
   }
   for (const campus of campuses) {
-    const has = (test: RegExp) => places.some((p) => test.test(p.tags.amenity ?? '') && isInside(p, campus));
-    const holdsSchool = has(MINORS) || schools.some(({ lines: [[[lng, lat]]] }) => isInside({ lat, lng }, campus));
-    if (holdsSchool && !has(ADULTS)) schools.push(campus);
+    const holdsSchool = has(campus, MINORS) || schools.some(({ lines: [[[lng, lat]]] }) => isInside({ lat, lng }, campus));
+    if (holdsSchool && !has(campus, ADULTS)) schools.push(campus);
   }
   return schools;
 }
