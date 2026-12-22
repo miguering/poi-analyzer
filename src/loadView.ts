@@ -1,6 +1,7 @@
 import { h, link } from './dom';
 import { getLang, t } from './i18n';
 import { isOldScript, parseFile, reviewedCells, SCRIPT_VERSION, type Capture } from './importer';
+import { GameSource } from './game';
 import { WayfarerSource } from './source';
 import { isInactive, type Store } from './store';
 
@@ -51,19 +52,36 @@ export function createLoadView(ctx: LoadContext) {
   const oldScript = () =>
     t('It came from an old script, which cannot tell inactive stops apart. Install {v}, delete any other “POI Analyzer” in Tampermonkey, reload Wayfarer and capture again.', { v: SCRIPT_VERSION });
 
-  /** How the loading is going, in a line. */
+  /** How the optional Wayfarer loading is going, and what can be done about it. */
   function sourceStatus(): HTMLElement[] {
     const text = {
       starting: '',
       missing: t('The script is not installed in this browser.'),
       old: t('Update the script to load the POIs.'),
-      consent: t('The script is ready. Go back to the map to start.'),
+      consent: '',
       ready: t('Connected: the POIs load on their own as you move the map.'),
       login: t('Wayfarer does not see your session. Sign in and come back.'),
       limit: t('Wayfarer has rejected the requests. It is best to wait a while before trying again.'),
       failed: t('Wayfarer did not give the POIs of this area.'),
     }[source.state];
-    return text ? [h('div', { class: 'fact', id: 'source' }, h('strong', {}, text), source.detail ? h('p', { class: 'soft small' }, source.detail) : '')] : [];
+    const act = (label: string, run: () => void) => h('button', { type: 'button', id: 'source-action', onclick: run }, label);
+    const open = () => {
+      if (!source.openWayfarer()) flash(t('The browser blocked the Wayfarer tab. Allow pop-ups for this site.'));
+    };
+    const action = {
+      starting: '',
+      missing: '',
+      old: '',
+      consent: act(t('Turn on'), () => source.agree()),
+      ready: act(t('Turn off'), () => source.stop()),
+      login: act(t('Open Wayfarer'), open),
+      limit: act(t('Retry'), () => source.retry()),
+      failed: act(t('Retry'), () => source.retry()),
+    }[source.state];
+    return [
+      ...(text ? [h('div', { class: 'fact', id: 'source' }, h('strong', {}, text), source.detail ? h('p', { class: 'soft small' }, source.detail) : '')] : []),
+      ...(action ? [h('div', { class: 'actions' }, action)] : []),
+    ];
   }
 
   function tab(): HTMLElement[] {
@@ -71,17 +89,24 @@ export function createLoadView(ctx: LoadContext) {
     return [
       h('h2', {}, t('{n} POIs saved', { n: store.pois.size })),
       h('p', { class: 'soft' }, t('{n} cells marked by hand and {m} L14 cells reviewed. Everything is stored only in this browser.', { n: store.occupied.size, m: store.reviewed.size })),
-      ...lastCapture(),
+      h('p', {}, t('PokéStops and gyms load on their own from the public Pokémon GO map as you move around. You do not need an account or to install anything.')),
+      h('h3', {}, t('Optional: Power Spots and Wayspots outside the game')),
+      h('p', { class: 'soft' }, t('They are only in Wayfarer. They help you avoid proposing something that already exists.')),
+      h('p', { class: 'soft small' }, t('It uses your Wayfarer session, which never leaves your browser. The Scopely terms forbid automating its site and your account could be suspended.')),
       ...sourceStatus(),
-      h('h3', {}, t('Only the first time')),
       h(
-        'ol',
-        {},
-        h('li', {}, t('Install the extension '), link('https://www.tampermonkey.net/', 'Tampermonkey'), t('. On Android it works with Firefox and Edge, not with Chrome. On iPhone, use Safari with '), link('https://apps.apple.com/app/userscripts/id1463298887', 'Userscripts'), '.'),
-        h('li', {}, t('Install the '), link(new URL(`wayfarer.user.js?v=${SCRIPT_VERSION}`, location.href.split('#')[0]).href, t('Wayfarer script')), t(' and reload this page.')),
-        h('li', {}, t('Sign in to '), link('https://wayfarer.scopely.com/', 'Wayfarer'), t(' in this same browser.')),
+        'details',
+        { id: 'script-steps' },
+        h('summary', {}, t('How to prepare it')),
+        h(
+          'ol',
+          {},
+          h('li', {}, t('Install the extension '), link('https://www.tampermonkey.net/', 'Tampermonkey'), t('. On Android it works with Firefox and Edge, not with Chrome. On iPhone, use Safari with '), link('https://apps.apple.com/app/userscripts/id1463298887', 'Userscripts'), '.'),
+          h('li', {}, t('Install the '), link(new URL(`wayfarer.user.js?v=${SCRIPT_VERSION}`, location.href.split('#')[0]).href, t('Wayfarer script')), t(' and reload this page.')),
+          h('li', {}, t('Sign in to '), link('https://wayfarer.scopely.com/', 'Wayfarer'), t(' in this same browser.')),
+        ),
+        ...lastCapture(),
       ),
-      h('p', { class: 'soft small' }, t('The POIs of the area on screen are asked for with your Wayfarer session and kept here for a day. Your browser adds the session by itself: there are no cookies to copy, and this app never sees them. Even so, the Scopely terms forbid extracting its content and automating its site, and your account could be suspended.')),
       h('h3', {}, t('Backup and transfer')),
       h('p', { class: 'soft' }, t('Export on your computer and import on your phone to take the data with you. GeoJSON and CSV with lat and lng columns also work.')),
       h(
@@ -97,6 +122,7 @@ export function createLoadView(ctx: LoadContext) {
               if (confirm(t('Delete all your POIs, cells and marks from this browser?'))) {
                 store.clear();
                 source.forget();
+                game.forget();
               }
             },
           },
@@ -139,5 +165,7 @@ export function createLoadView(ctx: LoadContext) {
   }
   const source = new WayfarerSource(localStorage, receive, ctx.onSource);
 
-  return { tab, source };
+  const game = new GameSource(localStorage, ({ pois, cells }) => store.applyGame(pois, cells), ctx.onSource);
+
+  return { tab, source, game };
 }

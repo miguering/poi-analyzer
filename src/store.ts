@@ -31,6 +31,8 @@ export interface Snapshot {
   pois: Poi[];
   occupied: string[];
   reviewed: string[];
+  /** L14 cells loaded from the game map. */
+  game?: string[];
   marks: Record<string, Mark>;
   /** Places marked as favourite or already proposed, in visiting order. */
   route: Stop[];
@@ -41,7 +43,17 @@ export const occupies = (p: Poi) => !p.absent && (p.type === 'stop' || p.type ==
 
 /** A stop or gym that Wayfarer knows about but the game does not show. */
 export const isInactive = (p: Poi) => p.type === 'wayspot' && /(STOP|GYM) INACTIVE/.test(p.game ?? '');
+/** From the public map of the game, which rules on what there is in it. */
+export const GAME_ID = 'game-';
+export const isGame = (p: Poi) => p.id.startsWith(GAME_ID);
 export const isManual = (p: Poi) => p.id.startsWith('manual-');
+
+/** The same place told by two sources. */
+const same = (a: Poi, b: Poi) => {
+  if (Math.abs(a.lat - b.lat) > 0.001) return false;
+  const m = distance(a, b);
+  return m < 2 || (m < 30 && a.title === b.title);
+};
 
 export const KEY = 'poi-analyzer.data';
 export const l17Of = (p: LatLng) => cellKey(cellAt(p, 17));
@@ -51,6 +63,7 @@ export class Store {
   pois = new Map<string, Poi>();
   occupied = new Set<string>();
   reviewed = new Set<string>();
+  game = new Set<string>();
   marks = new Map<string, Mark>();
   /**
    * Stops and gyms per L14. Every POI counts: one per L17 is the norm, but if
@@ -89,6 +102,7 @@ export class Store {
     this.pois.clear();
     this.occupied.clear();
     this.reviewed.clear();
+    this.game.clear();
     this.marks.clear();
     this.route = [];
   }
@@ -121,16 +135,38 @@ export class Store {
     return this.pois.size - before;
   }
   /**
-   * Wayfarer rules in the L14 cells the capture has seen whole: POIs that no
+   * The game rules in these L14 cells. What only Wayfarer knows is kept, to avoid
+   * proposing it again, but it does not count as a stop or gym.
+   */
+  applyGame(pois: Poi[], cells: string[]): void {
+    const fresh = new Set(pois.map((p) => p.id));
+    const seen = new Set(cells);
+    for (const p of this.pois.values()) {
+      if (fresh.has(p.id) || !seen.has(l14Of(l17Of(p)))) continue;
+      if (isGame(p) || pois.some((g) => same(g, p))) this.pois.delete(p.id);
+      else if (occupies(p) && !isManual(p)) this.pois.set(p.id, { ...p, type: 'wayspot' });
+    }
+    for (const l17 of this.occupied) if (seen.has(l14Of(l17))) this.occupied.delete(l17);
+    for (const k of cells) this.game.add(k);
+    this.addPois(pois, cells);
+  }
+  /**
+   * Wayfarer rules in the L14 cells the capture has seen whole, unless the game has: POIs that no
    * longer appear there are removed, and so are the hand marks standing in for them.
    * POIs added by hand are respected.
    */
-  applyCapture(pois: Poi[], reviewed: string[]): { added: number; removed: number } {
+  applyCapture(captured: Poi[], reviewed: string[]): { added: number; removed: number } {
+    const inGame = [...this.pois.values()].filter(isGame);
+    const pois = captured.flatMap((p): Poi[] => {
+      if (!this.game.has(l14Of(l17Of(p)))) return [p];
+      if (inGame.some((g) => same(g, p))) return [];
+      return [occupies(p) ? { ...p, type: 'wayspot' } : p];
+    });
     const fresh = new Set(pois.map((p) => p.id));
     const seen = new Set(reviewed);
     let removed = 0;
     for (const p of this.pois.values()) {
-      if (fresh.has(p.id) || isManual(p) || !seen.has(l14Of(l17Of(p)))) continue;
+      if (fresh.has(p.id) || isManual(p) || isGame(p) || !seen.has(l14Of(l17Of(p)))) continue;
       this.pois.delete(p.id);
       removed++;
     }
@@ -215,6 +251,7 @@ export class Store {
       pois: [...this.pois.values()],
       occupied: [...this.occupied],
       reviewed: [...this.reviewed],
+      game: [...this.game],
       marks: Object.fromEntries(this.marks),
       route: this.route,
     };
@@ -224,6 +261,7 @@ export class Store {
     for (const p of s.pois ?? []) this.put(p);
     for (const k of s.occupied ?? []) this.occupied.add(k);
     for (const k of s.reviewed ?? []) this.reviewed.add(k);
+    for (const k of s.game ?? []) this.game.add(k);
     for (const [id, m] of Object.entries(upgradeMarks<Mark>(s.marks))) this.marks.set(id, m);
     for (const v of s.route ?? []) {
       const stop = parseStop(v);

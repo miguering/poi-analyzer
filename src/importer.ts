@@ -89,6 +89,7 @@ function parseSnapshot(o: Record<string, unknown>): Snapshot {
     pois: clean((Array.isArray(o.pois) ? o.pois : []).map(fromObject)),
     occupied: keysAt(o.occupied, 17),
     reviewed: keysAt(o.reviewed, 14),
+    game: keysAt(o.game, 14),
     marks: Object.fromEntries(marks),
     route: clean((Array.isArray(o.route) ? o.route : []).map(parseStop)),
   };
