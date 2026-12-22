@@ -24,18 +24,24 @@ Los textos se escriben en español con `t('...')` y su traducción inglesa va en
 
 ## POIs existentes
 
-`public/wayfarer.user.js` es un script para Tampermonkey. Escucha las respuestas que el mapa de Wayfarer ya pide en tu navegador y, cuando pulsas su botón, pasa los POIs a la app. No hace peticiones, no lee cookies y no manda nada a ningún servidor. Las condiciones de Scopely prohíben extraer su contenido, así que puede haber sanciones a la cuenta.
+`public/wayfarer.user.js` es un script para Tampermonkey. Escucha las respuestas que el mapa de Wayfarer ya pide en tu navegador y, cuando pulsas su botón, pasa los POIs a la app. Las condiciones de Scopely prohíben extraer su contenido, así que puede haber sanciones a la cuenta.
 
 Una celda L14 solo se da por revisada si se ha visto entera y de cerca en Wayfarer, o si la marcas a mano. Sin eso, la app no afirma que una celda esté libre.
 
 También se pueden marcar celdas a mano o importar JSON, GeoJSON y CSV.
+
+## Ruta y borradores
+
+Los candidatos marcados «Quiero ir» forman una ruta que se puede ordenar, abrir en Google Maps, pasar al móvil por enlace o QR y exportar en KML para My Maps. El enlace lleva la ruta tras la almohadilla, que no llega a ningún servidor.
+
+Desde cada punto se puede guardar un borrador en Wayfarer. La app se lo pide al mismo script, que hace dos peticiones a Wayfarer con la sesión del usuario: crear y guardar. Va un clic por borrador y nunca envía la propuesta. El script lee la cookie `XSRF-TOKEN` y solo se la devuelve a Wayfarer. Si Wayfarer pide un captcha, se detiene. Las condiciones de Scopely prohíben automatizar su web y podrían suspender la cuenta. La interfaz de borradores no es pública y puede cambiar sin aviso.
 
 ## Límites
 
 - Las reglas de celdas y nodos energéticos son observaciones de la comunidad, no reglas oficiales.
 - El mapa Voyager necesita una clave gratuita de CARTO, que cada usuario pone en su navegador.
 - La imagen de satélite es la del IGN y solo cubre España.
-- Los datos no se sincronizan entre dispositivos: hay que exportar e importar el archivo.
+- Los datos no se sincronizan entre dispositivos: hay que exportar e importar el archivo. La ruta sí se puede pasar con un enlace.
 
 ## Datos
 

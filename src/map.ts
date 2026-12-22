@@ -15,6 +15,7 @@ import { gymReachable } from './analysis';
 import { t } from './i18n';
 import { isDark, type Settings } from './settings';
 import { cellCenter, cellRing, parseKey, type Bounds, type LatLng } from './s2';
+import type { Stop } from './route';
 import type { Mark, Poi } from './store';
 
 setWorkerUrl(new URL(workerUrl, location.href).href);
@@ -57,7 +58,7 @@ function basemapStyle(s: Settings): { style: string | StyleSpecification; lines:
   }
 }
 
-const SOURCES = ['l14', 'l14-label', 'l17', 'candidates', 'pois', 'selected'] as const;
+const SOURCES = ['l14', 'l14-label', 'l17', 'candidates', 'pois', 'route', 'selected'] as const;
 type SourceId = (typeof SOURCES)[number];
 type Data = GeoJSON.FeatureCollection;
 
@@ -89,7 +90,7 @@ function diamond(color: string): ImageData {
   return g.getImageData(0, 0, size, size);
 }
 
-export type Hit = { kind: 'candidate' | 'poi'; id: string } | { kind: 'point'; at: LatLng };
+export type Hit = { kind: 'candidate' | 'poi' | 'stop'; id: string } | { kind: 'point'; at: LatLng };
 
 export class MapView {
   readonly map: MapLibre;
@@ -120,7 +121,7 @@ export class MapView {
     this.map.on('moveend', onMove);
     this.map.on('click', (e) => {
       const r = matchMedia('(pointer: coarse)').matches ? 16 : 7;
-      const layers = ['pois', 'candidates'].filter((l) => this.map.getLayer(l));
+      const layers = ['pois', 'candidates', 'route'].filter((l) => this.map.getLayer(l));
       const found = this.map.queryRenderedFeatures(
         [
           [e.point.x - r, e.point.y - r],
@@ -132,7 +133,7 @@ export class MapView {
       for (const f of found) {
         const p = this.map.project((f.geometry as GeoJSON.Point).coordinates as [number, number]);
         const d = Math.hypot(p.x - e.point.x, p.y - e.point.y);
-        const kind = f.layer.id === 'pois' ? 'poi' : 'candidate';
+        const kind = f.layer.id === 'pois' ? 'poi' : f.layer.id === 'route' ? 'stop' : 'candidate';
         if (!best || d < best.d) best = { d, hit: { kind, id: String(f.properties.id) } };
       }
       const { lat, lng } = e.lngLat.wrap();
@@ -216,6 +217,16 @@ export class MapView {
       'pois',
       pois.map((p) => point(p, { id: p.id, title: p.title, type: p.type })),
     );
+  }
+
+  /** Una línea entre paradas y su número encima de cada una. */
+  drawRoute(stops: Stop[]): void {
+    const path: GeoJSON.Feature = {
+      type: 'Feature',
+      geometry: { type: 'LineString', coordinates: stops.map((s) => [s.lng, s.lat]) },
+      properties: {},
+    };
+    this.set('route', [...(stops.length > 1 ? [path] : []), ...stops.map((s, i) => point(s, { id: s.id, order: String(i + 1) }))]);
   }
 
   select(cell: string | undefined, at?: LatLng): void {
@@ -319,6 +330,28 @@ export class MapView {
         'text-halo-width': 2.2,
         'text-opacity': ['case', ['get', 'reviewed'], 1, 0.65],
       },
+    });
+    m.addLayer({
+      id: 'route-line',
+      type: 'line',
+      source: 'route',
+      filter: ['==', ['geometry-type'], 'LineString'],
+      paint: { 'line-color': '#ffc145', 'line-width': 3, 'line-dasharray': [2, 1.5] },
+    });
+    m.addLayer({
+      id: 'route',
+      type: 'circle',
+      source: 'route',
+      filter: ['==', ['geometry-type'], 'Point'],
+      paint: { 'circle-radius': 12, 'circle-color': '#ffc145', 'circle-stroke-color': '#14342f', 'circle-stroke-width': 2 },
+    });
+    m.addLayer({
+      id: 'route-order',
+      type: 'symbol',
+      source: 'route',
+      filter: ['==', ['geometry-type'], 'Point'],
+      layout: { 'text-field': ['get', 'order'], 'text-font': font, 'text-size': 13, 'text-allow-overlap': true, 'text-ignore-placement': true },
+      paint: { 'text-color': '#14342f' },
     });
     m.addLayer({
       id: 'selected-line',

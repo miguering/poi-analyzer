@@ -1,3 +1,4 @@
+import { parseStop } from './route';
 import { cellKey, cellRing, cover, type Bounds } from './s2';
 import { MARKS, POI_TYPES, type Mark, type Poi, type PoiType, type Snapshot } from './store';
 
@@ -75,6 +76,7 @@ function parseSnapshot(o: Record<string, unknown>): Snapshot {
     occupied: keysAt(o.occupied, 17),
     reviewed: keysAt(o.reviewed, 14),
     marks: Object.fromEntries(marks),
+    route: clean((Array.isArray(o.route) ? o.route : []).map(parseStop)),
   };
 }
 
@@ -101,7 +103,7 @@ function parseCsv(text: string): Poi[] {
 
 /** Acepta copias de esta app, capturas, GeoJSON, listas JSON y CSV con lat y lng. */
 export function parseFile(text: string): Snapshot {
-  const empty: Snapshot = { version: 1, pois: [], occupied: [], reviewed: [], marks: {} };
+  const empty: Snapshot = { version: 1, pois: [], occupied: [], reviewed: [], marks: {}, route: [] };
   let json: unknown;
   try {
     json = JSON.parse(text);

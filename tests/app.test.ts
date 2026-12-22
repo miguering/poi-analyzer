@@ -61,6 +61,32 @@ describe('almacén', () => {
     expect(parseFile(JSON.stringify(s.snapshot()))).toEqual(s.snapshot());
   });
 
+  it('la ruta sigue a las marcas y conserva orden, título y borrador', () => {
+    const disk = memory();
+    const s = new Store(disk);
+    const at = (id: string) => ({ id, title: id, lat: 36.75, lng: -3.52 });
+    for (const id of ['a', 'b', 'c']) s.setMark(id, 'pendiente', at(id));
+    s.reorder([at('c'), at('a')]);
+    s.updateStop('a', { title: 'Mural', draft: true });
+    s.setMark('b', undefined);
+    s.setMark('c', 'propuesto');
+    expect(s.stops('pendiente')).toEqual([{ ...at('a'), title: 'Mural', draft: true }]);
+    expect(s.stops('propuesto')).toEqual([at('c')]);
+    expect(new Store(disk).route).toEqual(s.route);
+    expect(parseFile(JSON.stringify(s.snapshot())).route).toEqual(s.route);
+  });
+
+  it('recupera marcas antiguas y no reabre lo ya propuesto', () => {
+    const s = new Store(memory());
+    const at = (id: string) => ({ id, title: id, lat: 36.75, lng: -3.52 });
+    s.setMark('vieja', 'pendiente');
+    s.adopt([at('vieja'), at('sin marca')]);
+    expect(s.route).toEqual([at('vieja')]);
+    s.setMark('vieja', 'propuesto');
+    s.receive([at('vieja'), at('nueva')]);
+    expect(s.stops('pendiente')).toEqual([at('nueva')]);
+  });
+
   it('arranca aunque los datos guardados estén rotos', () => {
     expect(new Store({ getItem: () => '{', setItem: () => {} }).pois.size).toBe(0);
   });
