@@ -477,6 +477,9 @@ function poiDetail(p: Poi): HTMLElement[] {
     h('h2', {}, p.title),
     h('p', { class: 'soft' }, poiType(p)),
     ...(p.game ? [h('p', { class: 'soft small' }, t('Dato de Wayfarer: {game}', { game: p.game }))] : []),
+    ...(p.type === 'wayspot' && /(STOP|GYM) INACTIVE/.test(p.game ?? '')
+      ? [h('div', { class: 'fact' }, h('p', {}, t('Wayfarer la da como inactiva en Pokémon GO, así que ya no cuenta para los gimnasios.')))]
+      : []),
     goActions(p),
     h(
       'div',
@@ -839,3 +842,12 @@ listenForCapture(({ pois, views }) => {
   if (pois[0]) view.map.jumpTo({ center: pois[0], zoom: 15 });
 });
 
+// ---------- Versión nueva ----------
+
+/** Una pestaña abierta desde hace días sigue con el código viejo: se avisa al volver a ella. */
+const running = document.querySelector<HTMLScriptElement>('script[src*="assets/"]')?.getAttribute('src');
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || !running) return;
+  const page = await fetch('./', { cache: 'no-store' }).then((r) => (r.ok ? r.text() : ''), () => '');
+  if (page.includes('assets/') && !page.includes(running)) flash(t('Hay una versión nueva. Recarga la página para usarla.'));
+});

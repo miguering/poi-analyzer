@@ -115,6 +115,8 @@ export const en: Record<string, string> = {
   'Celda marcada a mano': 'Cell marked by hand',
   'Suma 1 sin ningún POI de Wayfarer': 'Adds 1 without any Wayfarer POI',
   'añadido a mano': 'added by hand',
+  'Wayfarer la da como inactiva en Pokémon GO, así que ya no cuenta para los gimnasios.': 'Wayfarer lists it as inactive in Pokémon GO, so it no longer counts towards gyms.',
+  'Hay una versión nueva. Recarga la página para usarla.': 'There is a new version. Reload the page to use it.',
   'No está en el juego': 'Not in the game',
   'no está en el juego': 'not in the game',
   'comparte celda L17': 'shares its L17 cell',
