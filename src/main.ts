@@ -100,10 +100,11 @@ const loadView = createLoadView({
     refresh();
   },
 });
-const { source } = loadView;
+const { source, game } = loadView;
 
 function onMove(): void {
   if (view.zoom >= MIN_LOAD_ZOOM) places.request(view.bounds);
+  game.follow(view.bounds, view.zoom);
   source.follow(view.bounds, view.zoom);
   saveView(view.map);
   retries = 0;
@@ -151,7 +152,7 @@ let retries = 0;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 /** OpenStreetMap works in the background: a thin line while it loads, and it retries by itself. */
 function renderLoader(): void {
-  $('progress').hidden = !loader.pending && !source.loading;
+  $('progress').hidden = !loader.pending && !game.loading && !source.loading;
   const failed = !loader.pending && loader.failed > 0;
   $('retry').hidden = !failed || retries < MAX_RETRIES;
   clearTimeout(retryTimer);
@@ -182,27 +183,8 @@ function renderHint(): void {
     hint.hidden = !panel.hidden || !menu.hidden;
   };
   if (view.zoom < MIN_LOAD_ZOOM) return say('zoom', t('Zoom in or search for your city.'), t('Search'), () => showMenu(true, '#city'));
-  const { south, north, west, east } = view.bounds;
-  const known =
-    cells.some((c) => c.reviewed) ||
-    [...store.pois.values()].some((p) => p.lat >= south && p.lat <= north && p.lng >= west && p.lng <= east);
-  const openWayfarer = () => {
-    if (!source.openWayfarer()) flash(t('The browser blocked the Wayfarer tab. Allow pop-ups for this site.'));
-  };
-  switch (source.state) {
-    case 'missing':
-    case 'old':
-      if (source.state === 'missing' && known) break;
-      return say(source.state, source.state === 'old' ? t('Update the script to load the POIs.') : t('Without the Wayfarer POIs there is no telling which cells are free.'), t('How to load them'), () => show('load'));
-    case 'consent':
-      return say('consent', t('The app will ask Wayfarer for the POIs of each area with your session. Their terms forbid it and your account could be suspended.'), t('Agree and load'), () => source.agree());
-    case 'login':
-      return say('login', t('Wayfarer does not see your session. Open it and, if it asks you to, sign in.'), t('Open Wayfarer'), openWayfarer);
-    case 'limit':
-      return say('limit', t('Wayfarer has rejected the requests. It is best to wait a while before trying again.'), t('Retry'), () => source.retry());
-    case 'failed':
-      return say('failed', t('Wayfarer did not give the POIs of this area.'), t('Retry'), () => source.retry());
-  }
+  if (game.state === 'limit') return say('limit', t('The game map has rejected the requests. It is best to wait a while before trying again.'), t('Retry'), () => game.retry());
+  if (game.state === 'failed') return say('failed', t('The stops and gyms of this area could not be loaded.'), t('Retry'), () => game.retry());
   hint.hidden = true;
 }
 

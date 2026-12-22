@@ -158,8 +158,14 @@ const IJ_TO_POS = [
 ];
 const POS_TO_ORIENTATION = [1, 0, 0, 3];
 
-/** Standard S2 token in hexadecimal, the one other tools use. */
-export function cellToken(c: Cell): string {
+/** Cells of a finer level inside this one. */
+export function children(c: Cell, level: number): Cell[] {
+  const f = 2 ** (level - c.level);
+  return Array.from({ length: f * f }, (_, n) => ({ face: c.face, level, i: c.i * f + Math.floor(n / f), j: c.j * f + (n % f) }));
+}
+
+/** Standard 64-bit S2 id. */
+export function cellId(c: Cell): bigint {
   let orientation = c.face & 1;
   let pos = 0n;
   for (let k = c.level - 1; k >= 0; k--) {
@@ -169,9 +175,11 @@ export function cellToken(c: Cell): string {
     orientation ^= POS_TO_ORIENTATION[p];
   }
   const lsb = 1n << BigInt(2 * (30 - c.level));
-  const id = (BigInt(c.face) << 61n) + pos * lsb * 2n + lsb;
-  return id.toString(16).padStart(16, '0').replace(/0+$/, '');
+  return (BigInt(c.face) << 61n) + pos * lsb * 2n + lsb;
 }
+
+/** Standard S2 token in hexadecimal, the one other tools use. */
+export const cellToken = (c: Cell): string => cellId(c).toString(16).padStart(16, '0').replace(/0+$/, '');
 
 /** Distance in metres. */
 export function distance(a: LatLng, b: LatLng): number {

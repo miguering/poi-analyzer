@@ -2,8 +2,8 @@ import { parseCapture, type Capture } from './importer';
 import { cellKey, cellRing, cover, parseKey, type Bounds } from './s2';
 
 const WAYFARER = 'https://wayfarer.scopely.com';
-const LOADED_KEY = 'poi-analyzer.loaded';
-const CONSENT_KEY = 'poi-analyzer.consent';
+/** Turned on by the user, once told about the risk. */
+const CONSENT_KEY = 'poi-analyzer.extras';
 /** What is already loaded is not asked for again until the next day. */
 const FRESH_MS = 24 * 3600_000;
 const PARTIAL_MS = 10 * 60_000;
@@ -45,7 +45,43 @@ export function areasFor(view: Bounds): string[] {
   return (cover(view, AREA_LEVEL, 200) ?? []).map(cellKey).sort((a, b) => far(a) - far(b)).slice(0, MAX_AREAS);
 }
 
+/** Areas loaded in the last day, remembered between visits. */
+export class Loaded {
+  private readonly at = new Map<string, number>();
+  constructor(
+    private readonly storage: Pick<Storage, 'getItem' | 'setItem'>,
+    private readonly name: string,
+  ) {
+    try {
+      const saved = JSON.parse(storage.getItem(name) ?? '{}') as Record<string, number>;
+      for (const [k, at] of Object.entries(saved)) if (Date.now() - at < FRESH_MS) this.at.set(k, at);
+    } catch {
+      /* unreadable: everything is asked for again */
+    }
+  }
+  has(key: string): boolean {
+    return Date.now() - (this.at.get(key) ?? 0) < FRESH_MS;
+  }
+  /** Incomplete answers count for a while, so as not to insist with every movement. */
+  add(keys: string[], whole = true): void {
+    for (const k of keys) this.at.set(k, whole ? Date.now() : Date.now() - FRESH_MS + PARTIAL_MS);
+    this.save();
+  }
+  clear(): void {
+    this.at.clear();
+    this.save();
+  }
+  private save(): void {
+    try {
+      this.storage.setItem(this.name, JSON.stringify(Object.fromEntries(this.at)));
+    } catch {
+      /* no space left: the store already warns about it */
+    }
+  }
+}
+
 /**
+ * Optional: what the game map does not give, Power Spots and Wayspots outside the game.
  * Asks Wayfarer, through the script and with the user's own session, for the POIs of the area
  * on screen. The session is added by the browser: it never gets here nor to any server of ours.
  */
@@ -53,7 +89,7 @@ export class WayfarerSource {
   state: SourceState = 'starting';
   detail = '';
   script = '';
-  private readonly loaded = new Map<string, number>();
+  private readonly loaded: Loaded;
   private wanted: string[] = [];
   private asking: { key: string; request: number; timer: ReturnType<typeof setTimeout> } | undefined;
   private count = 0;
@@ -65,13 +101,7 @@ export class WayfarerSource {
     private readonly onPois: (c: Capture) => void,
     private readonly onChange: () => void,
   ) {
-    try {
-      for (const [k, at] of Object.entries(JSON.parse(storage.getItem(LOADED_KEY) ?? '{}') as Record<string, number>)) {
-        if (Date.now() - at < FRESH_MS) this.loaded.set(k, at);
-      }
-    } catch {
-      /* unreadable: everything is asked for again */
-    }
+    this.loaded = new Loaded(storage, 'poi-analyzer.loaded');
     window.addEventListener('message', (e) => this.heard(e));
     window.postMessage({ type: 'poi-analyzer:hello' }, location.origin);
     setTimeout(() => this.state === 'starting' && this.set('missing'), 1500);
@@ -85,7 +115,7 @@ export class WayfarerSource {
     return !!this.asking;
   }
   follow(view: Bounds, zoom: number): void {
-    this.wanted = zoom < SOURCE_ZOOM ? [] : areasFor(view).filter((k) => !this.fresh(k));
+    this.wanted = zoom < SOURCE_ZOOM ? [] : areasFor(view).filter((k) => !this.loaded.has(k));
     clearTimeout(this.still);
     this.still = setTimeout(() => this.next(), STILL_MS);
   }
@@ -93,6 +123,11 @@ export class WayfarerSource {
     this.storage.setItem(CONSENT_KEY, new Date().toISOString());
     this.set('ready');
     this.next();
+  }
+  /** The user no longer wants it. */
+  stop(): void {
+    this.storage.setItem(CONSENT_KEY, '');
+    this.set('consent');
   }
   /** Only when the user asks for it or comes back from signing in: never by itself. */
   retry(): void {
@@ -102,7 +137,6 @@ export class WayfarerSource {
   /** The user has deleted the data. */
   forget(): void {
     this.loaded.clear();
-    this.save();
   }
   /**
    * Opens Wayfarer to sign in. If there is a session already and it is just that the browser does
@@ -117,12 +151,9 @@ export class WayfarerSource {
     return !!this.tab;
   }
 
-  private fresh(key: string): boolean {
-    return Date.now() - (this.loaded.get(key) ?? 0) < FRESH_MS;
-  }
   private next(): void {
     if (this.state !== 'ready' || this.asking) return;
-    this.wanted = this.wanted.filter((k) => !this.fresh(k));
+    this.wanted = this.wanted.filter((k) => !this.loaded.has(k));
     const key = this.wanted.shift();
     if (key === undefined) return this.onChange();
     const request = ++this.count;
@@ -163,7 +194,7 @@ export class WayfarerSource {
     if (e.origin !== WAYFARER || e.source !== this.tab) return;
     if (m.state !== 'ok') return this.set(m.state === 'limit' || m.state === 'login' ? m.state : 'failed', String(m.detail ?? ''));
     this.take(m, this.wanted.filter((k) => Math.abs(areaBox(k).south - m.box.south) < 1e-6 && Math.abs(areaBox(k).west - m.box.west) < 1e-6));
-    this.wanted = this.wanted.filter((k) => !this.fresh(k));
+    this.wanted = this.wanted.filter((k) => !this.loaded.has(k));
     if (this.wanted.length) this.onChange();
     else this.set('ready');
   }
@@ -171,18 +202,8 @@ export class WayfarerSource {
   private take(m: { pois: unknown; box: unknown; whole?: boolean; script?: string }, keys: string[]): void {
     const capture = parseCapture({ pois: m.pois, views: m.whole ? [m.box] : [], script: m.script });
     if (!capture) return;
-    // Incomplete answers count for a while, so as not to insist with every movement.
-    const at = m.whole ? Date.now() : Date.now() - FRESH_MS + PARTIAL_MS;
-    for (const k of keys) this.loaded.set(k, at);
     this.onPois(capture);
-    this.save();
-  }
-  private save(): void {
-    try {
-      this.storage.setItem(LOADED_KEY, JSON.stringify(Object.fromEntries(this.loaded)));
-    } catch {
-      /* no space left: the store already warns about it */
-    }
+    this.loaded.add(keys, !!m.whole);
   }
   private set(state: SourceState, detail = ''): void {
     this.state = state;

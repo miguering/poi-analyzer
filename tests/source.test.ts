@@ -52,7 +52,7 @@ describe('asking Wayfarer through the script', () => {
     expect(asked()).toHaveLength(1);
   });
   it('one at a time, and not again the same day', () => {
-    saved.set('poi-analyzer.consent', 'x');
+    saved.set('poi-analyzer.extras', 'x');
     const s = make();
     here();
     s.follow(view, 16);
@@ -71,7 +71,7 @@ describe('asking Wayfarer through the script', () => {
     expect(asked()).toHaveLength(areas + 1);
   });
   it.each(['login', 'limit', 'failed'])('stops at %s until the user says so', (state) => {
-    saved.set('poi-analyzer.consent', 'x');
+    saved.set('poi-analyzer.extras', 'x');
     const s = make();
     here();
     s.follow(view, 16);

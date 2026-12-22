@@ -29,13 +29,19 @@ Code, URLs and stored values are in English. Texts are written in English with `
 
 ## Existing POIs
 
+PokéStops and gyms come from the public Pokémon GO map, without an account, a script or a server of ours: the browser asks for the area on screen (`src/game.ts`). Areas are level 12 S2 cells, one request each, at most 12 per view, and they are not asked for again for a day. If the map rejects the requests, the app stops and says so. The approach comes from [campfire-map](https://github.com/topi314/campfire-map) (Apache 2.0). That interface is not documented and may change without notice.
+
+The game rules on what counts. What only Wayfarer knows is kept, to avoid proposing it again, but does not count as a stop or gym.
+
+### Optional: Power Spots and Wayspots outside the game
+
 `public/wayfarer.user.js` is a userscript for Tampermonkey (computers, and Firefox and Edge on Android) or Userscripts (Safari on iPhone). The app tells it which area is on screen, and it asks Wayfarer for the POIs of that area with the same address the Wayfarer map uses. The browser adds the user's session by itself, so there are no cookies to copy, no server in between, and neither the app nor the script sees the session.
 
-Areas are level 12 S2 cells, at most 12 per view, one request at a time with a pause, and they are not asked for again for a day. Nothing is requested until the user agrees. If Wayfarer answers with a sign-in page, a captcha or a rejection, it stops and says so; it does not retry by itself. If the browser does not add the session from the app's page, a Wayfarer tab opened by the user makes the same requests and closes itself.
+Areas are level 12 S2 cells, at most 12 per view, one request at a time with a pause, and they are not asked for again for a day. It is off until the user turns it on. If Wayfarer answers with a sign-in page, a captcha or a rejection, it stops and says so; it does not retry by itself. If the browser does not add the session from the app's page, a Wayfarer tab opened by the user makes the same requests and closes itself.
 
 On the Wayfarer site the script does nothing in tabs that were not opened from the app, so it does not get in the way of other tools. The Scopely terms forbid extracting its content and automating its site, so the account may be sanctioned.
 
-An L14 cell is only treated as reviewed if it has been seen whole and up close in Wayfarer, or if you mark it by hand. Otherwise the app does not claim that a cell is free.
+An L14 cell is only treated as reviewed if it has been loaded whole, or if you mark it by hand. Otherwise the app does not claim that a cell is free.
 
 Cells can also be marked by hand, and JSON, GeoJSON and CSV files can be imported.
 
