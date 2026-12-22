@@ -92,7 +92,7 @@ const routeView = createRouteView({
   render: () => render(),
   saveFile,
   outcome: (at) => h('div', {}, ...schoolWarning(at), outcome(at, l17Of(at))),
-  hasScript: () => source.state !== 'missing',
+  hasScript: () => source.state !== 'missing' && source.state !== 'starting',
   move: (s) => startPlacing(s, s.id),
 });
 

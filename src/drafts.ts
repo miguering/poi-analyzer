@@ -17,6 +17,17 @@ export interface DraftOutcome {
   attested?: boolean;
 }
 
+/** The user's drafts page, with what the bookmark has to save. */
+export const bookmarkUrl = ({ title, lat, lng }: Stop, request: string) =>
+  `${WAYFARER}/submit?tab=drafts#${new URLSearchParams({ 'poi-analyzer': 'draft', request, title, lat: String(lat), lng: String(lng) })}`;
+
+/**
+ * What the user saves as a bookmark. Phones cut long addresses, so it only loads the script from
+ * the app, and only on Wayfarer.
+ */
+export const bookmarkCode = (app: string) =>
+  `javascript:(()=>{if(location.host!='wayfarer.scopely.com')return alert('Wayfarer?');const s=document.createElement('script');s.charset='utf-8';s.src='${app}wayfarer.user.js?'+Date.now();s.onerror=()=>alert('POI Analyzer: error');document.head.append(s)})()`;
+
 interface Wanted {
   request: string;
   stop: Stop;
@@ -35,6 +46,8 @@ export class Drafter {
   private wanted: Wanted | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private script = '';
+  /** Places opened in Wayfarer for the bookmark, by request. */
+  private readonly opened = new Map<string, Stop>();
 
   constructor(private readonly onResult: (stop: Stop, outcome: DraftOutcome) => void) {
     window.addEventListener('message', (e) => {
@@ -44,6 +57,13 @@ export class Drafter {
       if (type === 'poi-analyzer:wayfarer-ready') {
         this.tab = e.source as Window;
         this.post();
+      }
+      const opened = this.opened.get(request);
+      if (opened && type === 'poi-analyzer:draft-result') {
+        // After a failure it can be tried again from that tab.
+        if (result === 'ok') this.opened.delete(request);
+        this.onResult(opened, { result, attested: typeof attested === 'boolean' ? attested : undefined, detail: [result, detail, `script ${this.script}`].filter(Boolean).join(' · ') });
+        return;
       }
       if (!this.wanted || request !== this.wanted.request) return;
       if (type === 'poi-analyzer:draft-taken') {
@@ -79,6 +99,17 @@ export class Drafter {
     // No awaiting before opening, or the browser would treat it as a pop-up.
     this.tab = window.open(`${WAYFARER}/submit#poi-analyzer=draft`, 'poi-analyzer-wayfarer');
     if (!this.tab) this.finish('blocked');
+  }
+
+  /**
+   * For browsers without scripts: opens Wayfarer with the draft in the address, after the hash, which
+   * never reaches a server. Nothing is saved until the user runs the bookmark on that page.
+   */
+  openForBookmark(stop: Stop): boolean {
+    const request = `${Date.now()}-${stop.id}`;
+    const tab = window.open(bookmarkUrl(stop, request), '_blank');
+    if (tab) this.opened.set(request, stop);
+    return !!tab;
   }
 
   private limit(ms: number): void {

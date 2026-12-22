@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         POI Analyzer para Wayfarer
 // @namespace    poi-analyzer
-// @version      0.7.0
+// @version      0.8.0
 // @description  Lets POI Analyzer load the Wayspots of the area you are looking at with your Wayfarer session, and saves the candidates you choose as drafts.
 // @description:es Permite que POI Analyzer cargue con tu sesión de Wayfarer los Wayspots de la zona que miras y guarda como borrador los candidatos que elijas.
 // @match        https://miguering.github.io/poi-analyzer/*
@@ -22,6 +22,8 @@
  * Drafts: it saves one each time you ask for it in POI Analyzer. That takes two requests to
  * Wayfarer with your session, and reading the XSRF-TOKEN cookie, only ever returned to Wayfarer.
  * It never submits a nomination: that is up to you.
+ * Browsers without scripts, such as Chrome on Android, can load this same file from a bookmark that
+ * the user runs on the Wayfarer page. It then saves the one draft that the app put in the address.
  * On the Wayfarer site it does nothing in tabs that were not opened from POI Analyzer, so the
  * site and any other script you use there stay as they are.
  * Warning: the Scopely terms forbid extracting its content and automating its site.
@@ -31,7 +33,7 @@
  */
 (() => {
   'use strict';
-  const VERSION = '0.7.0';
+  const VERSION = '0.8.0';
   const APP = 'https://miguering.github.io/poi-analyzer/';
   const APP_ORIGIN = new URL(APP).origin;
   const MARK = 'poi-analyzer.tab';
@@ -133,12 +135,16 @@
   // ---------- In Wayfarer, only in the tabs that the app opens ----------
 
   /** Runs as part of the page: from outside it, the location cannot be handed over. */
-  function inWayfarer(VERSION, APP_ORIGIN, MARK, tools) {
+  function inWayfarer(VERSION, APP_ORIGIN, MARK, tools, byBookmark) {
     'use strict';
     const spanish = /^(es|ca|gl|eu)/i.test(navigator.language);
     const hash = new URLSearchParams(location.hash.slice(1));
     let tab;
-    if (hash.has('poi-analyzer')) {
+    if (byBookmark) {
+      // Nothing is remembered: every draft needs its own run of the bookmark.
+      if (window.poiAnalyzerSave) return window.poiAnalyzerSave();
+      tab = { mode: 'bookmark' };
+    } else if (hash.has('poi-analyzer')) {
       tab = { mode: hash.get('poi-analyzer'), areas: hash.get('areas') ?? '' };
       history.replaceState(history.state, '', location.pathname + location.search);
       sessionStorage.setItem(MARK, JSON.stringify(tab));
@@ -328,7 +334,9 @@
       }
     }
 
+    let shown;
     function toast(text) {
+      shown?.remove();
       const box = document.createElement('div');
       box.setAttribute('role', 'status');
       box.textContent = text;
@@ -336,34 +344,62 @@
         'position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:99999;padding:12px 18px;max-width:90vw;' +
         'border-radius:10px;background:#14342f;color:#fff;font:600 15px system-ui;box-shadow:0 4px 16px #0006';
       document.body.append(box);
+      shown = box;
       setTimeout(() => box.remove(), 8000);
     }
 
     // Only the app may ask for them: any other site that opens Wayfarer is ignored.
     window.addEventListener('message', async (e) => {
       if (e.origin !== APP_ORIGIN || e.source !== window.opener || e.data?.type !== 'poi-analyzer:draft') return;
-      const { request, draft, user } = e.data;
-      const reply = (type, result, more) => e.source.postMessage({ type: `poi-analyzer:${type}`, request, result, script: VERSION, ...more }, APP_ORIGIN);
+      void take(e.data);
+    });
+
+    /** Saves one draft and tells the app and the user how it went. Resolves to whether it was saved. */
+    async function take({ request, draft, user }) {
+      const reply = (type, result, more) =>
+        window.opener?.postMessage({ type: `poi-analyzer:${type}`, request, result, script: VERSION, ...more }, APP_ORIGIN);
       const title = typeof draft?.title === 'string' ? draft.title.trim() : '';
       if (!title || !isPlace(draft)) return reply('draft-result', 'failed');
       if (saving) return reply('draft-result', 'busy');
       saving = true;
       reply('draft-taken');
-      
       const notes = [];
       try {
         const attested = await saveDraft({ title, lat: draft.lat, lng: draft.lng }, user, notes);
         toast(spanish ? `Borrador guardado: ${title}. Ya puedes volver a POI Analyzer.` : `Draft saved: ${title}. You can go back to POI Analyzer.`);
         reply('draft-result', 'ok', { attested });
+        return true;
       } catch (err) {
         console.warn('POI Analyzer could not save the draft', err);
         const detail = [err.detail ?? String(err), ...notes].join(' · ');
-        toast(`${spanish ? 'No se ha guardado el borrador' : 'The draft was not saved'}: ${detail} (${VERSION})`);
+        const login = err.code === 'login' ? (spanish ? ' Inicia sesión en Wayfarer y repite.' : ' Sign in to Wayfarer and try again.') : '';
+        toast(`${spanish ? 'No se ha guardado el borrador.' : 'The draft was not saved.'}${login} ${detail} (${VERSION})`);
         reply('draft-result', err.detail ? err.code : 'failed', { detail });
       } finally {
         saving = false;
       }
-    });
+    }
+
+    // ---------- Run from a bookmark ----------
+
+    if (byBookmark) {
+      window.poiAnalyzerSave = async () => {
+        if (saving) return;
+        const wanted = new URLSearchParams(location.hash.slice(1));
+        if (wanted.get('poi-analyzer') === 'saved') return toast(spanish ? 'Este borrador ya está guardado.' : 'This draft is already saved.');
+        if (wanted.get('poi-analyzer') !== 'draft' || !wanted.has('title')) {
+          return toast(spanish ? 'Abre Wayfarer desde el botón «Enviar a Wayfarer» de POI Analyzer.' : 'Open Wayfarer from the “Send to Wayfarer” button in POI Analyzer.');
+        }
+        toast(spanish ? 'Guardando el borrador…' : 'Saving the draft…');
+        const draft = { title: wanted.get('title'), lat: Number(wanted.get('lat')), lng: Number(wanted.get('lng')) };
+        // If it fails, the address stays as it is and it can be tried again. If not, it must not be saved twice.
+        if (await take({ request: wanted.get('request'), draft })) {
+          history.replaceState(history.state, '', `${location.pathname}${location.search}#poi-analyzer=saved`);
+        }
+      };
+      return void window.poiAnalyzerSave();
+    }
+
     const ready = () => window.opener?.postMessage({ type: 'poi-analyzer:wayfarer-ready', script: VERSION }, APP_ORIGIN);
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready);
     else ready();
@@ -415,6 +451,11 @@
     }
   }
 
+  // Only a bookmark loads this file by its address: extensions run its text.
+  if (document.currentScript?.src?.startsWith(APP)) {
+    if (location.origin === 'https://wayfarer.scopely.com') inWayfarer(VERSION, APP_ORIGIN, MARK, mapTools(), true);
+    return;
+  }
   if (location.origin === APP_ORIGIN) return inApp();
   try {
     if (!/[#&]poi-analyzer=(draft|load)\b/.test(location.hash) && !sessionStorage.getItem(MARK)) return;

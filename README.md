@@ -51,6 +51,8 @@ Candidates marked as favourites form a route that can be sorted, opened in Googl
 
 A draft can be saved in Wayfarer from each place. The app asks the same script, which makes two requests to Wayfarer with the user's session: create and save. It takes one click per draft and never submits the nomination. The script reads the `XSRF-TOKEN` cookie and only returns it to Wayfarer. If Wayfarer asks for a captcha, it stops. On the submit pages it also helps the page itself: if the precise location Wayfarer asks for does not arrive, it hands over the last real or approximate one from the browser. The Scopely terms forbid automating its site and the account could be suspended. The drafts interface is not public and may change without notice.
 
+Chrome on Android and Safari without extensions cannot run the script on their own. There the app offers a bookmark: a short `javascript:` address that loads the same `wayfarer.user.js` when the user runs it on the Wayfarer page. The app opens Wayfarer with the title and location after the hash, and each run saves that one draft.
+
 ## Limits
 
 - The rules for cells and Power Spots are community observations, not official rules.

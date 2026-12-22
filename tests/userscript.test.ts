@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SCRIPT_VERSION } from '../src/importer';
+import { bookmarkCode, bookmarkUrl } from '../src/drafts';
+import { bookmarkKind } from '../src/routeView';
 import script from '../public/wayfarer.user.js?raw';
 
 /** Extracts the two pure functions from the script, which cannot be imported whole. */
@@ -57,4 +59,27 @@ describe('location for the Wayfarer pages', () => {
   it('leaves other pages alone', async () => {
     expect(await page(reply(3, 'rough'), '/mapview')).toBe(3);
   });
+});
+
+describe('bookmark for browsers without scripts', () => {
+  it('is short enough for a phone and carries nothing personal', () => {
+    const code = bookmarkCode('https://miguering.github.io/poi-analyzer/');
+    expect(code.length).toBeLessThan(400);
+    expect(code).not.toMatch(/[%#"\s]{2}|cookie/);
+    expect(() => new Function(code.replace('javascript:', ''))).not.toThrow();
+  });
+  it('the address keeps the title and the exact spot after the hash', () => {
+    const url = new URL(bookmarkUrl({ id: 'node/1', title: 'Fuente & «Ñ» #2 100%', lat: 36.7507, lng: -3.5179 }, 'r'));
+    expect(url.search).toBe('?tab=drafts');
+    const data = new URLSearchParams(url.hash.slice(1));
+    expect([data.get('title'), data.get('lat'), data.get('lng')]).toEqual(['Fuente & «Ñ» #2 100%', '36.7507', '-3.5179']);
+  });
+  it.each([
+    ['android', 'Mozilla/5.0 (Linux; Android 10; K) Chrome/143.0 Mobile Safari/537.36', 5],
+    [undefined, 'Mozilla/5.0 (Linux; Android 10; K) Chrome/143.0 Mobile Safari/537.36 EdgA/143.0', 5],
+    [undefined, 'Mozilla/5.0 (Android 15; Mobile; rv:146.0) Gecko/146.0 Firefox/146.0', 5],
+    ['iphone', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) Version/26.0 Mobile Safari/604.1', 5],
+    ['iphone', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/26.0 Safari/605.1.15', 5],
+    [undefined, 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/26.0 Safari/605.1.15', 0],
+  ])('%s', (kind, ua, touch) => expect(bookmarkKind(ua, touch)).toBe(kind));
 });
