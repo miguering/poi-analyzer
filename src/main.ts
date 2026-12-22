@@ -6,7 +6,8 @@ import { BASEMAPS, isDark, loadSettings, onSystemTheme, saveSettings, THEMES, ty
 import { CATEGORIES, LEVELS, type Category, type Level } from './classify';
 import { h, link } from './dom';
 import { parseFile, reviewedCells, SCRIPT_VERSION } from './importer';
-import { MapView, type Hit } from './map';
+import { MapView, POI_COLORS, type Hit } from './map';
+import { firstVisit, saveView, startView } from './start';
 import { PlaceLoader, type LoaderState } from './overpass';
 import { decodeRoute, type Stop } from './route';
 import { createRouteView } from './routeView';
@@ -19,7 +20,6 @@ type Detail = { kind: 'candidate' | 'poi' | 'stop'; id: string } | { kind: 'cell
 
 const MIN_LOAD_ZOOM = 14;
 const LIST_MAX = 120;
-const START: [number, number] = [-3.5179, 36.7507];
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const content = $('content');
@@ -41,9 +41,10 @@ const filters: Filters = {
   onlyGym: false,
   text: '',
 };
+/** Tipos de POI existente que no se quieren ver en el mapa. Siguen contando para los gimnasios. */
+const hiddenPois = new Set<PoiType>();
 let tab: Tab = 'candidatos';
 let detail: Detail | undefined;
-let marking = false;
 let loader: LoaderState = { pending: 0, failed: 0 };
 let flashing: string | undefined;
 
@@ -52,7 +53,7 @@ const store = new Store(
   () => refresh(),
   () => flash(t('No queda espacio en el navegador. Exporta tus datos para no perderlos.')),
 );
-const view = new MapView(settings, { center: START, zoom: 15 }, onMove, onHit, () => {
+const view = new MapView(settings, startView(store.pois.values()), onMove, onHit, () => {
   flash(t('Esa capa no está disponible ahora. Se usa la normal.'));
   change({ basemap: 'auto' });
 });
@@ -79,6 +80,7 @@ const routeView = createRouteView({
 
 function onMove(): void {
   if (view.zoom >= MIN_LOAD_ZOOM) places.request(view.bounds);
+  saveView(view.map);
   renderNotice();
   refresh();
 }
@@ -91,6 +93,7 @@ function refresh(): void {
   setTimeout(() => {
     scheduled = false;
     draw();
+    renderShow();
     render();
   }, 60);
 }
@@ -113,7 +116,7 @@ function draw(): void {
     p.lat >= b.south - pad && p.lat <= b.north + pad && p.lng >= b.west - pad && p.lng <= b.east + pad;
   const shown = view.zoom < 13 ? [] : [...candidates.values()].filter((c) => near(c) && matches(c, filters, store));
   view.drawCandidates(shown, store.marks, (k) => store.isOccupied(k));
-  view.drawPois(view.zoom < 11.5 ? [] : [...store.pois.values()].filter(near));
+  view.drawPois(view.zoom < 11.5 ? [] : [...store.pois.values()].filter((p) => near(p) && !hiddenPois.has(shownType(p))));
   view.drawRoute(store.stops('pendiente'));
   visible = shown.filter((c) => c.lat >= b.south && c.lat <= b.north && c.lng >= b.west && c.lng <= b.east);
 }
@@ -122,7 +125,6 @@ function renderNotice(): void {
   const button = (text: string, run: () => void) => h('button', { type: 'button', onclick: run }, text);
   let body: (Node | string)[] = [];
   if (flashing) body = [flashing];
-  else if (marking) body = [t('Toca las celdas pequeñas que ya tengan poképarada o gimnasio')];
   else if (view.zoom < MIN_LOAD_ZOOM) body = [t('Acércate para buscar candidatos')];
   else if (loader.pending) body = [t('Buscando candidatos en OpenStreetMap ({n})', { n: loader.pending })];
   else if (loader.failed)
@@ -142,14 +144,6 @@ function flash(text: string): void {
 }
 
 function onHit(hit: Hit): void {
-  if (marking) {
-    const at = hit.kind === 'point' ? hit.at : hit.kind === 'stop' ? stopOf(hit.id) : (hit.kind === 'poi' ? store.pois : candidates).get(hit.id);
-    if (!at) return;
-    const l17 = l17Of(at);
-    if (store.poisIn(l17).some(occupies)) flash(t('Esa celda ya cuenta por un POI guardado.'));
-    else store.toggleOccupied(l17);
-    return;
-  }
   open(hit.kind === 'point' ? { kind: 'cell', l17: l17Of(hit.at), at: hit.at } : hit, false);
 }
 
@@ -235,7 +229,12 @@ function toggle<T>(set: Set<T>, v: T): void {
 const check = (id: string, text: string, on: boolean, change: () => void) =>
   h('label', { class: 'check' }, h('input', { id, type: 'checkbox', checked: on, onchange: change }), text);
 
-function candidatesTab(): HTMLElement[] {
+const shownType = (p: Poi): PoiType => (p.absent ? 'wayspot' : p.type);
+const POI_CHIPS: Record<PoiType, string> = { stop: 'Poképaradas', gym: 'Gimnasios', powerspot: 'Nodos', wayspot: 'Fuera del juego' };
+
+let lastShow = '';
+/** Encima del mapa y siempre a mano: qué POIs existentes y qué candidatos se ven. */
+function renderShow(): void {
   const total: Record<Level, number> = { alta: 0, media: 0, baja: 0, no: 0 };
   const b = view.bounds;
   const any: Filters = { ...filters, levels: new Set(Object.keys(LEVELS) as Level[]) };
@@ -243,6 +242,32 @@ function candidatesTab(): HTMLElement[] {
     if (c.lat < b.south || c.lat > b.north || c.lng < b.west || c.lng > b.east) continue;
     if (matches(c, any, store)) total[c.verdict.level]++;
   }
+  const pois: Record<PoiType, number> = { stop: 0, gym: 0, powerspot: 0, wayspot: 0 };
+  for (const p of store.pois.values()) {
+    if (p.lat >= b.south && p.lat <= b.north && p.lng >= b.west && p.lng <= b.east) pois[shownType(p)]++;
+  }
+  const chip = (id: string, dot: HTMLElement, name: string, n: number, title: string, on: boolean, onclick: () => void) =>
+    h('button', { type: 'button', id, class: 'chip', title, 'aria-pressed': String(on), onclick }, dot, `${name} ${n}`);
+  const chips = [
+    ...(Object.keys(POI_CHIPS) as PoiType[]).map((k) =>
+      chip(`poi-${k}`, h('span', { class: 'dot poi', style: `background:${POI_COLORS[k]}` }), t(POI_CHIPS[k]), pois[k], t(POI_TYPES[k]), !hiddenPois.has(k), () => toggle(hiddenPois, k)),
+    ),
+    ...(Object.keys(LEVELS) as Level[]).map((l) =>
+      chip(`level-${l}`, h('span', { class: `dot ${l}` }), t(LEVELS[l].name), total[l], t(LEVELS[l].hint), filters.levels.has(l), () => toggle(filters.levels, l)),
+    ),
+  ];
+  const next = chips.map((c) => c.outerHTML).join('');
+  if (next === lastShow) return;
+  lastShow = next;
+  const box = $('show');
+  const focused = box.contains(document.activeElement) ? document.activeElement!.id : undefined;
+  const scroll = box.scrollLeft;
+  box.replaceChildren(...chips);
+  box.scrollLeft = scroll;
+  if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
+}
+
+function candidatesTab(): HTMLElement[] {
   const sorted = visible
     .map((c) => ({ c, s: score(c, store) }))
     .sort((a, z) => z.s - a.s || a.c.title.localeCompare(z.c.title, getLang()))
@@ -262,25 +287,6 @@ function candidatesTab(): HTMLElement[] {
   });
 
   return [
-    h(
-      'div',
-      { class: 'chips scroll' },
-      ...(Object.keys(LEVELS) as Level[]).map((l) =>
-        h(
-          'button',
-          {
-            type: 'button',
-            id: `level-${l}`,
-            class: 'chip',
-            title: t(LEVELS[l].hint),
-            'aria-pressed': String(filters.levels.has(l)),
-            onclick: () => toggle(filters.levels, l),
-          },
-          h('span', { class: `dot ${l}` }),
-          `${t(LEVELS[l].name)} ${total[l]}`,
-        ),
-      ),
-    ),
     h(
       'details',
       { id: 'more' },
@@ -801,7 +807,7 @@ onSystemTheme(() => {
 function translatePage(): void {
   document.documentElement.lang = getLang();
   openSettings.textContent = t('Capas');
-  $('marking').textContent = t('Marcar');
+  $('show').setAttribute('aria-label', t('Qué se ve en el mapa'));
   $('handle').setAttribute('aria-label', t('Ampliar o reducir el panel'));
   $('map').setAttribute('aria-label', t('Mapa'));
   const input = $('search').querySelector('input')!;
@@ -810,13 +816,6 @@ function translatePage(): void {
   $('search').querySelector('button')!.textContent = t('Buscar');
 }
 translatePage();
-
-$('marking').addEventListener('click', (e) => {
-  marking = !marking;
-  (e.currentTarget as HTMLElement).setAttribute('aria-pressed', String(marking));
-  if (marking && view.zoom < 15.5) view.map.easeTo({ zoom: 15.5 });
-  renderNotice();
-});
 
 $('search').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -854,6 +853,19 @@ handle.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowUp') resize(1);
   if (e.key === 'ArrowDown') resize(-1);
 });
+
+// Quien entra por primera vez empieza por su zona, viva donde viva.
+if (firstVisit && !store.pois.size) {
+  flash(t('Busca tu ciudad o deja que el navegador use tu ubicación.'));
+  navigator.geolocation?.getCurrentPosition(
+    (p) => {
+      // Si mientras tanto ya ha buscado otro sitio, no se le mueve el mapa.
+      if (view.zoom < MIN_LOAD_ZOOM) view.map.jumpTo({ center: [p.coords.longitude, p.coords.latitude], zoom: 15 });
+    },
+    () => {},
+    { maximumAge: 600_000, timeout: 20_000 },
+  );
+}
 
 // Sin esperar a que cargue el mapa base: los candidatos y las celdas no dependen de él.
 onMove();

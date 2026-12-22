@@ -4,6 +4,7 @@ import {
   NavigationControl,
   ScaleControl,
   setWorkerUrl,
+  type ExpressionSpecification,
   type GeoJSONSource,
   type LngLatLike,
   type StyleSpecification,
@@ -11,12 +12,11 @@ import {
 import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import type { Candidate, CellSummary } from './analysis';
-import { gymReachable } from './analysis';
 import { t } from './i18n';
 import { isDark, KEYS, type Settings } from './settings';
 import { cellCenter, cellRing, parseKey, type Bounds, type LatLng } from './s2';
 import type { Stop } from './route';
-import type { Mark, Poi } from './store';
+import type { Mark, Poi, PoiType } from './store';
 
 setWorkerUrl(new URL(workerUrl, location.href).href);
 
@@ -89,23 +89,33 @@ const polygon = (key: string, properties: GeoJSON.GeoJsonProperties): GeoJSON.Fe
   properties,
 });
 
-const POI_COLORS = { stop: '#1677d2', gym: '#d63b2f', powerspot: '#b02a9c', wayspot: '#6b7780' };
+/** Color de las celdas a las que les falta poco para otro gimnasio. */
+const HEAT: ExpressionSpecification = ['match', ['get', 'heat'], 2, '#d9544d', '#f0a81c'];
+const poiSize = (k: number): ExpressionSpecification => ['match', ['get', 'type'], 'gym', k * 1.15, 'stop', k, 'powerspot', k * 0.75, k * 0.55];
+
+export const POI_COLORS: Record<PoiType, string> = { stop: '#1677d2', gym: '#d63b2f', powerspot: '#b02a9c', wayspot: '#6b7780' };
 
 /** Los existentes son rombos y los candidatos círculos: se distinguen sin depender del color. */
 function diamond(color: string): ImageData {
-  const size = 44;
+  const size = 88;
   const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size });
   const g = canvas.getContext('2d')!;
   g.translate(size / 2, size / 2);
   g.rotate(Math.PI / 4);
-  g.fillStyle = '#fff';
-  g.fillRect(-14, -14, 28, 28);
-  g.fillStyle = color;
-  g.fillRect(-10, -10, 20, 20);
+  // Borde oscuro por fuera del blanco: así resalta igual sobre un mapa claro que sobre el satélite.
+  for (const [fill, r] of [['#0c1f1c', 30], ['#fff', 27], [color, 20]] as const) {
+    g.fillStyle = fill;
+    g.fillRect(-r, -r, 2 * r, 2 * r);
+  }
   return g.getImageData(0, 0, size, size);
 }
 
 export type Hit = { kind: 'candidate' | 'poi' | 'stop'; id: string } | { kind: 'point'; at: LatLng };
+
+export interface Start {
+  center: LngLatLike;
+  zoom: number;
+}
 
 export class MapView {
   readonly map: MapLibre;
@@ -114,7 +124,7 @@ export class MapView {
   /** El mapa base actual depende de una clave que puede fallar. */
   private keyed = false;
 
-  constructor(settings: Settings, start: { center: LngLatLike; zoom: number }, onMove: () => void, onHit: (hit: Hit) => void, onBasemapDenied: () => void) {
+  constructor(settings: Settings, start: Start, onMove: () => void, onHit: (hit: Hit) => void, onBasemapDenied: () => void) {
     this.map = new MapLibre({
       container: 'map',
       ...start,
@@ -199,7 +209,8 @@ export class MapView {
       'l14',
       l14.map((s) => {
         const known = s.reviewed || s.count > 0;
-        const heat = !known || !s.missing ? 0 : s.missing === 1 ? 2 : gymReachable(s) ? 1 : 0;
+        // Rojo si falta uno para el siguiente gimnasio y ámbar si faltan dos o tres.
+        const heat = !known || !s.missing || s.missing > 3 ? 0 : s.missing === 1 ? 2 : 1;
         return polygon(s.l14, { heat });
       }),
     );
@@ -264,7 +275,7 @@ export class MapView {
   private addLayers(): void {
     const m = this.map;
     for (const [type, color] of Object.entries(POI_COLORS)) {
-      if (!m.hasImage(`poi-${type}`)) m.addImage(`poi-${type}`, diamond(color), { pixelRatio: 2 });
+      if (!m.hasImage(`poi-${type}`)) m.addImage(`poi-${type}`, diamond(color), { pixelRatio: 4 });
     }
     for (const id of SOURCES) if (!m.getSource(id)) m.addSource(id, { type: 'geojson', data: this.data.get(id)! });
     const line = this.lines === 'light' ? '#ffffff' : '#14342f';
@@ -275,14 +286,14 @@ export class MapView {
       id: 'l14-fill',
       type: 'fill',
       source: 'l14',
-      paint: { 'fill-color': '#ffc145', 'fill-opacity': ['match', ['get', 'heat'], 2, 0.34, 1, 0.14, 0] },
+      paint: { 'fill-color': HEAT, 'fill-opacity': ['match', ['get', 'heat'], 0, 0, 0.26] },
     });
     m.addLayer({
       id: 'l17-fill',
       type: 'fill',
       source: 'l17',
       filter: ['get', 'occupied'],
-      paint: { 'fill-color': '#1677d2', 'fill-opacity': 0.2 },
+      paint: { 'fill-color': '#1677d2', 'fill-opacity': 0.16 },
     });
     m.addLayer({
       id: 'l17-line',
@@ -290,6 +301,20 @@ export class MapView {
       source: 'l17',
       minzoom: 15,
       paint: { 'line-color': line, 'line-width': 0.8, 'line-opacity': ['interpolate', ['linear'], ['zoom'], 15, 0.2, 17, 0.5] },
+    });
+    m.addLayer({
+      id: 'l14-heat-line',
+      type: 'line',
+      source: 'l14',
+      filter: ['>', ['get', 'heat'], 0],
+      layout: { 'line-join': 'round' },
+      // Por dentro del borde, para que dos celdas vecinas no se pisen el color.
+      paint: {
+        'line-color': HEAT,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 12, 2, 17, 6],
+        'line-offset': ['interpolate', ['linear'], ['zoom'], 12, -1.5, 17, -5],
+        'line-opacity': 0.9,
+      },
     });
     m.addLayer({
       id: 'l14-line',
@@ -324,7 +349,9 @@ export class MapView {
       source: 'pois',
       layout: {
         'icon-image': ['concat', 'poi-', ['get', 'type']],
-        'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.4, 17, 1.1],
+        // Lo que sale en el juego, más grande y por encima de los Wayspots que no salen.
+        'icon-size': ['interpolate', ['linear'], ['zoom'], 13, poiSize(0.6), 15, poiSize(1.1), 17, poiSize(1.5)],
+        'symbol-sort-key': ['match', ['get', 'type'], 'gym', 3, 'stop', 2, 'powerspot', 1, 0],
         'icon-allow-overlap': true,
         'icon-ignore-placement': true,
       },
