@@ -1,11 +1,12 @@
 import type { Start } from './map';
 import type { LatLng } from './s2';
+import { storage } from './storage';
 
 const KEY = 'poi-analyzer.view';
 
 function savedView(): Start | undefined {
   try {
-    const v = JSON.parse(localStorage.getItem(KEY) ?? 'null') as { lat: number; lng: number; zoom: number } | null;
+    const v = JSON.parse(storage.getItem(KEY) ?? 'null') as { lat: number; lng: number; zoom: number } | null;
     return v && [v.lat, v.lng, v.zoom].every(Number.isFinite) ? { center: [v.lng, v.lat], zoom: v.zoom } : undefined;
   } catch {
     return undefined;
@@ -26,7 +27,7 @@ export function startView(pois: Iterable<LatLng>): Start {
 export function saveView(map: { getCenter(): LatLng; getZoom(): number }): void {
   const { lat, lng } = map.getCenter();
   try {
-    localStorage.setItem(KEY, JSON.stringify({ lat, lng, zoom: map.getZoom() }));
+    storage.setItem(KEY, JSON.stringify({ lat, lng, zoom: map.getZoom() }));
   } catch {
     /* private mode: next time it starts from afar */
   }

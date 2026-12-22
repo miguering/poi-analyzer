@@ -29,7 +29,13 @@ Code, URLs and stored values are in English. Texts are written in English with `
 
 ## Existing POIs
 
-`public/wayfarer.user.js` is a Tampermonkey script. It listens to the responses the Wayfarer map already requests in your browser and passes the POIs to the app while you move that map. If no tab of the app is open, a button appears to open it. The Scopely terms forbid extracting its content, so the account may be sanctioned.
+`public/wayfarer.user.js` is a userscript that opens the app inside the Wayfarer site, in a frame over its map. It works with Tampermonkey on computers and on Firefox and Edge for Android, and with Userscripts on Safari for iPhone.
+
+As you move around in the app, the script moves the Wayfarer map underneath to the same area, and that map requests its POIs as usual. The script makes no map requests of its own: it listens to the responses and passes them on. The map underneath is a fixed size, 1200 px on phones and 1700 px on computers, so that whole L14 cells fit in it, and it only moves when the view leaves what it has loaded. It never signs in for you: without a session it steps aside, and it does the same whenever Wayfarer shows a dialog.
+
+Browsers may block or wipe the storage of a framed site, so `src/storage.ts` keeps the data through the script, in an IndexedDB database of the Wayfarer site. The first time it is opened from the app's own tab, the favourites and POIs saved there are copied over.
+
+The Scopely terms forbid extracting its content and automating its site, so the account may be sanctioned. The map hook relies on how the site is built today and may stop working without notice.
 
 An L14 cell is only treated as reviewed if it has been seen whole and up close in Wayfarer, or if you mark it by hand. Otherwise the app does not claim that a cell is free.
 

@@ -2,7 +2,10 @@ import { listenForCapture } from './bridge';
 import { h, link } from './dom';
 import { getLang, t } from './i18n';
 import { isOldScript, parseFile, reviewedCells, SCRIPT_VERSION } from './importer';
+import type { WayfarerMap } from './embed';
+import { listenForMove, offerData } from './embed';
 import type { MapView } from './map';
+import { embedded, storage } from './storage';
 import { isInactive, type Store } from './store';
 
 export const CAPTURE_KEY = 'poi-analyzer.capture';
@@ -10,6 +13,8 @@ export const CAPTURE_KEY = 'poi-analyzer.capture';
 export interface LoadContext {
   store: Store;
   view: MapView;
+  /** Only inside Wayfarer. */
+  wayfarer: WayfarerMap | undefined;
   flash: (text: string) => void;
   refresh: () => void;
   /** Brings this screen to the front. */
@@ -19,7 +24,7 @@ export interface LoadContext {
 
 /** The “Load POIs” screen and everything that brings Wayfarer POIs into the store. */
 export function createLoadView(ctx: LoadContext) {
-  const { store, view, flash, saveFile } = ctx;
+  const { store, view, wayfarer, flash, saveFile } = ctx;
 
   interface CaptureLog {
     at: number;
@@ -34,7 +39,7 @@ export function createLoadView(ctx: LoadContext) {
   function lastCapture(): HTMLElement[] {
     let log: CaptureLog | undefined;
     try {
-      log = JSON.parse(localStorage.getItem(CAPTURE_KEY) ?? 'null') ?? undefined;
+      log = JSON.parse(storage.getItem(CAPTURE_KEY) ?? 'null') ?? undefined;
     } catch {
       /* unreadable log: not shown */
     }
@@ -54,26 +59,47 @@ export function createLoadView(ctx: LoadContext) {
   const oldScript = () =>
     t('It came from an old script, which cannot tell inactive stops apart. Install {v}, delete any other “POI Analyzer” in Tampermonkey, reload Wayfarer and capture again.', { v: SCRIPT_VERSION });
 
+  /** How to open the app inside Wayfarer, where the POIs are always loaded. */
+  const steps = () => [
+    h('p', {}, t('The app opens on the Wayfarer site, with its POIs already on the map.')),
+    h(
+      'ol',
+      {},
+      h('li', {}, t('Install the extension '), link('https://www.tampermonkey.net/', 'Tampermonkey'), t('. On Android it works with Firefox and Edge, not with Chrome. On iPhone, use Safari with '), link('https://apps.apple.com/app/userscripts/id1463298887', 'Userscripts'), '.'),
+      h('li', {}, t('Install the '), link(new URL(`wayfarer.user.js?v=${SCRIPT_VERSION}`, location.href.split('#')[0]).href, t('Wayfarer script')), '.'),
+      h('li', {}, t('Open it with the button below and sign in to Wayfarer if it asks you to.')),
+    ),
+    h('div', { class: 'actions' }, h('a', { id: 'open-wayfarer', class: 'main', href: wayfarerHere(), onclick: openWayfarer }, t('Open in Wayfarer'))),
+    h('p', { class: 'soft small' }, t('The first time, it takes your favourites and POIs from here with it.')),
+    h(
+      'p',
+      { class: 'soft small' },
+      t('The script reads what Wayfarer already shows you, moves its map to the area you are looking at and saves the drafts you ask for. Your cookies never leave your browser. Even so, the Scopely terms forbid extracting its content and automating its site, and your account could be suspended.'),
+    ),
+  ];
+
+  let erasing = false;
+  /** Asked with a second tap: browsers do not show confirm() inside another site. */
+  function erase(): void {
+    if (!erasing) {
+      erasing = true;
+      setTimeout(() => {
+        erasing = false;
+        ctx.refresh();
+      }, 5000);
+      return ctx.refresh();
+    }
+    erasing = false;
+    store.clear();
+  }
+
   function tab(): HTMLElement[] {
     const file = h('input', { type: 'file', accept: '.json,.geojson,.csv,.txt', hidden: true, onchange: () => void importFile(file.files?.[0]) }) as HTMLInputElement;
     return [
       h('h2', {}, t('{n} POIs saved', { n: store.pois.size })),
       h('p', { class: 'soft' }, t('{n} cells marked by hand and {m} L14 cells reviewed. Everything is stored only in this browser.', { n: store.occupied.size, m: store.reviewed.size })),
+      ...(embedded ? [h('p', {}, t('The POIs load on their own as you move this map.'))] : steps()),
       ...lastCapture(),
-      h('h3', {}, t('Bring them from Wayfarer')),
-      h(
-        'ol',
-        {},
-        h('li', {}, t('Install the extension '), link('https://www.tampermonkey.net/', 'Tampermonkey'), t('. On mobile it works with Firefox for Android.')),
-        h('li', {}, t('Install the '), link(new URL(`wayfarer.user.js?v=${SCRIPT_VERSION}`, location.href.split('#')[0]).href, t('capture script')), '.'),
-        h('li', {}, t('Open the '), h('a', { href: wayfarerHere(), onclick: openWayfarer }, t('Wayfarer map here')), t(' while signed in, and pan around the area zoomed in.')),
-        h('li', {}, t('POIs arrive here on their own as you move that map.')),
-      ),
-      h(
-        'p',
-        { class: 'soft small' },
-        t('The script reads what Wayfarer already shows you and saves the drafts you ask for. Your cookies never leave your browser. Even so, the Scopely terms forbid extracting its content and automating its site, and your account could be suspended.'),
-      ),
       h('h3', {}, t('Backup and transfer')),
       h('p', { class: 'soft' }, t('Export on your computer and import on your phone to take the data with you. GeoJSON and CSV with lat and lng columns also work.')),
       h(
@@ -81,16 +107,7 @@ export function createLoadView(ctx: LoadContext) {
         { class: 'actions' },
         h('button', { type: 'button', onclick: () => file.click() }, t('Import file')),
         h('button', { type: 'button', onclick: () => void exportFile() }, t('Export my data')),
-        h(
-          'button',
-          {
-            type: 'button',
-            onclick: () => {
-              if (confirm(t('Delete all your POIs, cells and marks from this browser?'))) store.clear();
-            },
-          },
-          t('Delete everything'),
-        ),
+        h('button', { type: 'button', id: 'erase', onclick: erase }, erasing ? t('Tap again to delete everything') : t('Delete everything')),
       ),
       file,
     ];
@@ -117,6 +134,13 @@ export function createLoadView(ctx: LoadContext) {
 
   const exportFile = () => saveFile(new File([JSON.stringify(store.snapshot())], 'poi-analyzer.json', { type: 'application/json' }));
 
+  if (embedded) {
+    listenForMove((data) => {
+      store.import(data);
+      flash(t('Your favourites and POIs are now here too.'));
+    });
+  } else offerData(() => store.snapshot());
+
   let session: CaptureLog | undefined;
   listenForCapture(({ pois, views, script }, live) => {
     const { added, removed } = store.applyCapture(pois, reviewedCells(views));
@@ -133,10 +157,12 @@ export function createLoadView(ctx: LoadContext) {
     };
     session = live ? log : undefined;
     try {
-      localStorage.setItem(CAPTURE_KEY, JSON.stringify(log));
+      storage.setItem(CAPTURE_KEY, JSON.stringify(log));
     } catch {
       /* no space left: the store already warns about saving */
     }
+    wayfarer?.received(views);
+    if (embedded) return ctx.refresh();
     if (live) {
       flash(t('POIs arriving from Wayfarer: {n} new.', { n: log.added }));
       // While you look at Wayfarer this map follows you; if it is in front of you, it does not move by itself.

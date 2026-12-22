@@ -1,4 +1,5 @@
 import { detectLang, type Lang } from './i18n';
+import { storage } from './storage';
 
 export type Theme = 'auto' | 'light' | 'dark';
 export type BasemapId = 'auto' | 'light' | 'dark' | 'color' | 'osm' | 'voyager' | 'satellite' | 'pnoa';
@@ -42,7 +43,7 @@ const KEY = 'poi-analyzer.settings';
 export function loadSettings(): Settings {
   const defaults: Settings = { lang: detectLang(navigator.languages), theme: 'auto', basemap: 'auto', hide: ['no'] };
   try {
-    const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Settings>;
+    const saved = JSON.parse(storage.getItem(KEY) ?? '{}') as Partial<Settings>;
     const s = { ...defaults, ...saved };
     if (!(s.theme in THEMES)) s.theme = 'auto';
     if (!(s.basemap in BASEMAPS)) s.basemap = 'auto';
@@ -56,7 +57,7 @@ export function loadSettings(): Settings {
 
 export function saveSettings(s: Settings): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify(s));
+    storage.setItem(KEY, JSON.stringify(s));
   } catch {
     /* private mode: settings last as long as the tab */
   }

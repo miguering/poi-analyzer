@@ -4,6 +4,7 @@ import { t } from './i18n';
 import { locate, warmLocation } from './location';
 import { directionsUrl, encodeRoute, GOOGLE_MAX, googleRouteUrl, length, sortRoute, toKml, type Stop } from './route';
 import type { LatLng } from './s2';
+import { embedded, WAYFARER } from './storage';
 import type { Store } from './store';
 
 const SUBMIT = 'https://wayfarer.scopely.com/submit';
@@ -68,7 +69,9 @@ export function createRouteView(ctx: RouteContext) {
 
   async function share(): Promise<void> {
     const stops = store.stops('pending');
-    const url = `${location.origin}${location.pathname}#route=${await encodeRoute(stops)}`;
+    // From inside Wayfarer it opens there too: the script passes the route on.
+    const page = embedded ? `${WAYFARER}/mapview` : `${location.origin}${location.pathname}`;
+    const url = `${page}#route=${await encodeRoute(stops)}`;
     if (matchMedia('(pointer: coarse)').matches && navigator.share) {
       await navigator.share({ url }).catch(() => {});
       return;

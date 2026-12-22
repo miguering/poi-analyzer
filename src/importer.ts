@@ -14,7 +14,7 @@ export interface Capture {
 }
 
 /** The one in public/wayfarer.user.js; a test checks that they match. */
-export const SCRIPT_VERSION = '0.4.3';
+export const SCRIPT_VERSION = '0.5.0';
 /** Older ones miss the status of each stop. Later releases that do not need reinstalling leave this alone. */
 const SCRIPT_MIN = '0.4.0';
 export const isOldScript = (v: string) => v.localeCompare(SCRIPT_MIN, 'en', { numeric: true }) < 0;
