@@ -109,6 +109,12 @@ summary { cursor: pointer; font-weight: 600; }
 .list .name { font-weight: 600; overflow-wrap: anywhere; }
 .list .meta { grid-column: 2; font-size: 13.5px; color: var(--soft); }
 
+.numbered button { grid-template-columns: 24px 1fr; }
+.order { display: grid; place-items: center; height: 24px; border-radius: 50%; background: var(--gold); color: var(--on-gold); font-size: 13px; font-weight: 700; }
+.field.title { font-size: 19px; font-weight: 600; }
+.qr { display: block; width: min(260px, 100%); border-radius: 10px; image-rendering: pixelated; }
+.actions button:disabled { opacity: 0.6; cursor: default; }
+
 .back { margin: 12px 0 0; padding: 6px 0; border: 0; background: none; font-weight: 600; color: var(--soft); }
 .fact { margin: 12px 0; padding: 12px 14px; border-radius: 10px; background: var(--wash); }
 .fact.good { background: var(--good); }

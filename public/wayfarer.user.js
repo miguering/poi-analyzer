@@ -1,17 +1,21 @@
 // ==UserScript==
-// @name         POI Analyzer: captura de Wayfarer
+// @name         POI Analyzer para Wayfarer
 // @namespace    poi-analyzer
-// @version      0.1.1
-// @description  Envía a POI Analyzer los Wayspots que el mapa de Wayfarer ya ha cargado en tu navegador.
+// @version      0.2.0
+// @description  Envía a POI Analyzer los Wayspots que ya ha cargado tu mapa y guarda como borrador los candidatos que elijas.
 // @match        https://wayfarer.scopely.com/*
 // @run-at       document-start
 // @grant        none
 // ==/UserScript==
 
 /*
- * Solo escucha las respuestas que la propia página pide mientras mueves el mapa.
- * No hace peticiones a Wayfarer, no lee cookies y no envía nada hasta que pulsas el botón.
- * Aviso: las condiciones de Scopely prohíben extraer su contenido. Úsalo bajo tu responsabilidad.
+ * Captura: solo escucha las respuestas que la propia página pide mientras mueves el mapa,
+ * y no envía nada hasta que pulsas el botón.
+ * Borradores: guarda uno cada vez que lo pides en POI Analyzer. Para eso hace dos peticiones a
+ * Wayfarer con tu sesión y lee la cookie XSRF-TOKEN, que solo se devuelve a Wayfarer.
+ * Nunca envía una propuesta: eso lo haces tú.
+ * Aviso: las condiciones de Scopely prohíben extraer su contenido y automatizar su web.
+ * Podrían suspender tu cuenta. Úsalo bajo tu responsabilidad.
  */
 (() => {
   'use strict';
@@ -130,4 +134,93 @@
       ? `Enviar ${pois.size} POIs a POI Analyzer`
       : `Send ${pois.size} POIs to POI Analyzer`;
   }
+
+  // ---------- Borradores ----------
+
+  const DRAFT = '/api/v1/vault/submit/draft';
+  const APP_ORIGIN = new URL(APP).origin;
+  let saving = false;
+
+  const isPlace = (p) => Number.isFinite(p?.lat) && Number.isFinite(p?.lng) && Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180;
+
+  /** Tu ubicación real: Wayfarer la pide para guardar el borrador. */
+  function locate() {
+    return new Promise((done, fail) => {
+      const no = () => fail(new Error('location'));
+      setTimeout(no, 20000);
+      navigator.geolocation.getCurrentPosition((p) => done({ lat: p.coords.latitude, lng: p.coords.longitude }), no, {
+        enableHighAccuracy: true,
+        timeout: 15000,
+        maximumAge: 60000,
+      });
+    });
+  }
+
+  async function post(path, body) {
+    const token = document.cookie.split('; ').find((c) => c.startsWith('XSRF-TOKEN='));
+    const res = await realFetch(path, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        ...(token ? { 'x-csrf-token': decodeURIComponent(token.slice('XSRF-TOKEN='.length)) } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+    if (res.status === 401 || res.status === 403) throw new Error('login');
+    const data = await res.json();
+    // Si Wayfarer pide una comprobación, se para aquí y la hace el usuario en su web.
+    if (data.captcha) throw new Error('captcha');
+    if (!res.ok || data.code !== 'OK') throw new Error('failed');
+    return data.result;
+  }
+
+  async function saveDraft({ title, lat, lng }, user) {
+    const at = isPlace(user) ? user : await locate();
+    const id = (await post(`${DRAFT}/create`, {}))?.submissionId;
+    if (!id) throw new Error('failed');
+    const query = new URLSearchParams({ userLat: at.lat, userLng: at.lng });
+    const saved = await post(`${DRAFT}?${query}`, { id, lat, lng, title, description: '', supportingStatement: '' });
+    if (!saved?.poiSubmissionDraft) throw new Error('failed');
+  }
+
+  function toast(text) {
+    const box = document.createElement('div');
+    box.setAttribute('role', 'status');
+    box.textContent = text;
+    box.style.cssText =
+      'position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:99999;padding:12px 18px;max-width:90vw;' +
+      'border-radius:10px;background:#14342f;color:#fff;font:600 15px system-ui;box-shadow:0 4px 16px #0006';
+    document.body.append(box);
+    setTimeout(() => box.remove(), 8000);
+  }
+
+  // Solo la app puede pedirlos: cualquier otra web que abra Wayfarer se ignora.
+  window.addEventListener('message', async (e) => {
+    if (e.origin !== APP_ORIGIN || e.data?.type !== 'poi-analyzer:draft') return;
+    const { request, draft, user } = e.data;
+    const reply = (type, result) => e.source.postMessage({ type: `poi-analyzer:${type}`, request, result }, APP_ORIGIN);
+    const title = typeof draft?.title === 'string' ? draft.title.trim() : '';
+    if (!title || !isPlace(draft)) return reply('draft-result', 'failed');
+    if (saving) return reply('draft-result', 'busy');
+    saving = true;
+    reply('draft-taken');
+    const spanish = navigator.language.startsWith('es');
+    try {
+      await saveDraft({ title, lat: draft.lat, lng: draft.lng }, user);
+      toast(spanish ? `Borrador guardado: ${title}. Ya puedes volver a POI Analyzer.` : `Draft saved: ${title}. You can go back to POI Analyzer.`);
+      reply('draft-result', 'ok');
+    } catch (err) {
+      console.warn('POI Analyzer no pudo guardar el borrador', err);
+      const known = ['location', 'login', 'captcha'].includes(err.message);
+      toast(spanish ? 'No se ha guardado el borrador. Vuelve a POI Analyzer para ver el motivo.' : 'The draft was not saved. Go back to POI Analyzer to see why.');
+      reply('draft-result', known ? err.message : 'failed');
+    } finally {
+      saving = false;
+    }
+  });
+  const ready = () => window.opener?.postMessage({ type: 'poi-analyzer:wayfarer-ready' }, APP_ORIGIN);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready);
+  else ready();
 })();

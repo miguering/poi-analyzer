@@ -8,12 +8,14 @@ import { h, link } from './dom';
 import { parseFile, reviewedCells } from './importer';
 import { MapView, type Hit } from './map';
 import { PlaceLoader, type LoaderState } from './overpass';
+import { decodeRoute, type Stop } from './route';
+import { createRouteView } from './routeView';
 import { gymsFor, POWERSPOT_MIN_M, toNextGym } from './rules';
 import { cellCenter, cellKey, cellToken, cover, parseKey, type LatLng } from './s2';
 import { l14Of, l17Of, MARKS, occupies, POI_TYPES, Store, type Mark, type Poi, type PoiType } from './store';
 
-type Tab = 'candidatos' | 'celdas' | 'datos';
-type Detail = { kind: 'candidate' | 'poi'; id: string } | { kind: 'cell'; l17: string; at: LatLng };
+type Tab = 'candidatos' | 'celdas' | 'ruta' | 'datos';
+type Detail = { kind: 'candidate' | 'poi' | 'stop'; id: string } | { kind: 'cell'; l17: string; at: LatLng };
 
 const MIN_LOAD_ZOOM = 14;
 const LIST_MAX = 120;
@@ -27,6 +29,9 @@ const notice = $('notice');
 const settings = loadSettings();
 setLang(settings.lang);
 applyTheme();
+
+// Antes de crear el mapa, que también escribe en la dirección.
+const incoming = new URLSearchParams(location.hash.slice(1)).get('ruta');
 
 const candidates = new Map<string, Candidate>();
 const filters: Filters = {
@@ -59,6 +64,16 @@ const places = new PlaceLoader(
   },
 );
 
+const routeView = createRouteView({
+  store,
+  center: () => view.map.getCenter().wrap(),
+  open: (id) => open(id === undefined ? undefined : { kind: 'stop', id }),
+  flash,
+  render: () => render(),
+  saveFile,
+  outcome: (at) => outcome(at, l17Of(at)),
+});
+
 function onMove(): void {
   if (view.zoom >= MIN_LOAD_ZOOM) places.request(view.bounds);
   renderNotice();
@@ -81,6 +96,7 @@ let cells: CellSummary[] = [];
 let visible: Candidate[] = [];
 
 function draw(): void {
+  store.adopt(candidates.values());
   const b = view.bounds;
   const l14 = view.zoom >= 11.5 ? (cover(b, 14, 400) ?? []) : [];
   const l17 = view.zoom >= 14 ? (cover(b, 17, 6000) ?? []) : [];
@@ -95,6 +111,7 @@ function draw(): void {
   const shown = view.zoom < 13 ? [] : [...candidates.values()].filter((c) => near(c) && matches(c, filters, store));
   view.drawCandidates(shown, store.marks, (k) => store.isOccupied(k));
   view.drawPois(view.zoom < 11.5 ? [] : [...store.pois.values()].filter(near));
+  view.drawRoute(store.stops('pendiente'));
   visible = shown.filter((c) => c.lat >= b.south && c.lat <= b.north && c.lng >= b.west && c.lng <= b.east);
 }
 
@@ -123,7 +140,7 @@ function flash(text: string): void {
 
 function onHit(hit: Hit): void {
   if (marking) {
-    const at = hit.kind === 'point' ? hit.at : (hit.kind === 'poi' ? store.pois : candidates).get(hit.id);
+    const at = hit.kind === 'point' ? hit.at : hit.kind === 'stop' ? stopOf(hit.id) : (hit.kind === 'poi' ? store.pois : candidates).get(hit.id);
     if (!at) return;
     const l17 = l17Of(at);
     if (store.poisIn(l17).some(occupies)) flash(t('Esa celda ya cuenta por un POI guardado.'));
@@ -133,11 +150,15 @@ function onHit(hit: Hit): void {
   open(hit.kind === 'point' ? { kind: 'cell', l17: l17Of(hit.at), at: hit.at } : hit, false);
 }
 
+const stopOf = (id: string) => store.route.find((s) => s.id === id);
+
 function open(d: Detail | undefined, move = true): void {
   detail = d;
   let at: LatLng | undefined;
   if (d?.kind === 'candidate') at = candidates.get(d.id);
   if (d?.kind === 'poi') at = store.pois.get(d.id);
+  if (d?.kind === 'stop') at = stopOf(d.id);
+  if (d?.kind === 'stop') tab = 'ruta';
   view.select(d?.kind === 'cell' ? d.l17 : at && l17Of(at), at);
   if (at && move) view.goTo(at);
   if (d && panel.dataset.size === 'peek') panel.dataset.size = 'half';
@@ -155,11 +176,13 @@ function render(): void {
   // Repintar bajo el dedo cierra el teclado y los desplegables, así que se conserva su estado.
   const opened = [...content.querySelectorAll('details[open]')].map((d) => d.id);
   const scroll = content.scrollTop;
+  const s = detail?.kind === 'stop' ? stopOf(detail.id) : undefined;
   let body: HTMLElement[];
   if (c) body = candidateDetail(c);
   else if (p) body = poiDetail(p);
+  else if (s) body = routeView.detail(s);
   else if (detail?.kind === 'cell') body = cellDetail(detail.l17, detail.at);
-  else body = [tabs(), ...{ candidatos: candidatesTab, celdas: cellsTab, datos: dataTab }[tab]()];
+  else body = [tabs(), ...{ candidatos: candidatesTab, celdas: cellsTab, ruta: routeView.tab, datos: dataTab }[tab]()];
 
   const next = body.map((e) => e.outerHTML).join('');
   if (next === lastBody) return;
@@ -177,7 +200,7 @@ function render(): void {
 }
 
 function tabs(): HTMLElement {
-  const names: Record<Tab, string> = { candidatos: t('Candidatos'), celdas: t('Celdas'), datos: t('Mis POIs') };
+  const names: Record<Tab, string> = { candidatos: t('Candidatos'), celdas: t('Celdas'), ruta: t('Ruta'), datos: t('Mis POIs') };
   return h(
     'div',
     { class: 'tabs', role: 'tablist' },
@@ -424,11 +447,14 @@ function candidateDetail(c: Candidate): HTMLElement[] {
       ...(Object.keys(MARKS) as Mark[]).map((m) =>
         h(
           'button',
-          { type: 'button', id: `mark-${m}`, 'aria-pressed': String(mark === m), onclick: () => store.setMark(c.id, mark === m ? undefined : m) },
+          { type: 'button', id: `mark-${m}`, 'aria-pressed': String(mark === m), onclick: () => store.setMark(c.id, mark === m ? undefined : m, c) },
           t(MARKS[m]),
         ),
       ),
     ),
+    ...(stopOf(c.id)
+      ? [h('div', { class: 'actions' }, h('button', { type: 'button', id: 'propose', class: 'main', onclick: () => open({ kind: 'stop', id: c.id }) }, t('Proponer en Wayfarer')))]
+      : []),
     h(
       'details',
       { id: 'tags' },
@@ -517,9 +543,16 @@ function cellDetail(l17: string, at: LatLng): HTMLElement[] {
         ...(Object.keys(POI_TYPES) as PoiType[]).map((k) => h('button', { type: 'button', onclick: () => add(k) }, t(POI_TYPES[k]))),
       ),
     ),
+    h('div', { class: 'actions' }, h('button', { type: 'button', id: 'add-stop', onclick: () => addStop(at) }, t('Añadir este punto a la ruta'))),
     goActions(at),
     h('p', { class: 'soft small' }, `S2 L17 ${cellToken(parseKey(l17))}, L14 ${cellToken(parseKey(l14))}`),
   ];
+}
+
+function addStop(at: LatLng): void {
+  const stop: Stop = { id: `punto/${at.lat.toFixed(6)},${at.lng.toFixed(6)}`, title: t('Punto nuevo'), lat: at.lat, lng: at.lng };
+  store.setMark(stop.id, 'pendiente', stop);
+  open({ kind: 'stop', id: stop.id }, false);
 }
 
 const poiRow = (p: Poi) =>
@@ -548,7 +581,7 @@ function dataTab(): HTMLElement[] {
     h(
       'p',
       { class: 'soft small' },
-      t('El script lee lo que Wayfarer ya te muestra y no toca tus cookies. Aun así, las condiciones de Scopely prohíben extraer su contenido y podrían sancionar tu cuenta.'),
+      t('El script lee lo que Wayfarer ya te muestra y guarda los borradores que pidas. Tus cookies no salen de tu navegador. Aun así, las condiciones de Scopely prohíben extraer su contenido y automatizar su web, y podrían suspender tu cuenta.'),
     ),
     h('h3', {}, t('Copia y traspaso')),
     h('p', { class: 'soft' }, t('Exporta en el ordenador e importa en el móvil para llevarte los datos a la calle. También admite GeoJSON y CSV con columnas lat y lng.')),
@@ -586,8 +619,9 @@ async function importFile(file: File | undefined): Promise<void> {
   flash(t('Importados {n} POIs.', { n: data.pois.length }));
 }
 
-async function exportFile(): Promise<void> {
-  const file = new File([JSON.stringify(store.snapshot())], 'poi-analyzer.json', { type: 'application/json' });
+const exportFile = () => saveFile(new File([JSON.stringify(store.snapshot())], 'poi-analyzer.json', { type: 'application/json' }));
+
+async function saveFile(file: File): Promise<void> {
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
     await navigator.share({ files: [file] }).catch(() => {});
     return;
@@ -741,6 +775,25 @@ handle.addEventListener('keydown', (e) => {
 
 // Sin esperar a que cargue el mapa base: los candidatos y las celdas no dependen de él.
 onMove();
+
+async function receiveRoute(code: string): Promise<void> {
+  const stops = await decodeRoute(code);
+  // Fuera de la dirección, para que recargar no vuelva a añadir lo que quites.
+  const rest = location.hash.slice(1).split('&').filter((p) => !p.startsWith('ruta='));
+  history.replaceState(null, '', `#${rest.join('&')}`);
+  if (!stops.length) return flash(t('Ese enlace no trae ninguna ruta que se pueda leer.'));
+  store.receive(stops);
+  tab = 'ruta';
+  open(undefined);
+  view.goTo(stops[0], 15);
+  flash(t('Ruta recibida: {n} puntos.', { n: stops.length }));
+}
+if (incoming !== null) void receiveRoute(incoming);
+// Con la app ya abierta, el enlace solo cambia la dirección y no recarga la página.
+window.addEventListener('hashchange', () => {
+  const code = new URLSearchParams(location.hash.slice(1)).get('ruta');
+  if (code !== null) void receiveRoute(code);
+});
 
 listenForCapture(({ pois, views }) => {
   const added = store.addPois(pois, reviewedCells(views));

@@ -1,3 +1,4 @@
+import { parseStop, type Stop } from './route';
 import { cellAt, cellKey, distance, parent, parseKey, type LatLng } from './s2';
 
 export type PoiType = 'stop' | 'gym' | 'powerspot' | 'wayspot';
@@ -26,6 +27,8 @@ export interface Snapshot {
   occupied: string[];
   reviewed: string[];
   marks: Record<string, Mark>;
+  /** Sitios marcados «Quiero ir» o «Ya propuesto», en el orden de visita. */
+  route: Stop[];
 }
 
 /** Solo paradas y gimnasios gastan celda L17; el resto convive con ellos. */
@@ -47,6 +50,7 @@ export class Store {
    */
   private counts = new Map<string, number>();
   private occupiedL17 = new Set<string>();
+  route: Stop[] = [];
   private byL17 = new Map<string, Poi[]>();
 
   constructor(
@@ -102,9 +106,42 @@ export class Store {
     if (!this.reviewed.delete(l14)) this.reviewed.add(l14);
     this.commit();
   }
-  setMark(id: string, mark: Mark | undefined): void {
+  /** `place` hace falta la primera vez que un sitio entra en la ruta. */
+  setMark(id: string, mark: Mark | undefined, place?: Stop): void {
     if (mark) this.marks.set(id, mark);
     else this.marks.delete(id);
+    if (place) this.addStop(place);
+    this.route = this.route.filter((s) => this.inRoute(s));
+    this.commit();
+  }
+  stops(mark: Mark): Stop[] {
+    return this.route.filter((s) => this.marks.get(s.id) === mark);
+  }
+  updateStop(id: string, patch: Partial<Pick<Stop, 'title' | 'draft'>>): void {
+    this.route = this.route.map((s) => (s.id === id ? { ...s, ...patch } : s));
+    this.commit();
+  }
+  /** Pone estas paradas primero y en este orden. */
+  reorder(first: Stop[]): void {
+    const ids = new Set(first.map((s) => s.id));
+    this.route = [...first, ...this.route.filter((s) => !ids.has(s.id))];
+    this.commit();
+  }
+  /** Ruta que llega por enlace desde otro dispositivo. */
+  receive(stops: Stop[]): void {
+    for (const s of stops) {
+      if (this.marks.get(s.id) !== 'propuesto') this.marks.set(s.id, 'pendiente');
+      this.route = this.route.filter((x) => x.id !== s.id);
+      this.route.push(s);
+    }
+    this.commit();
+  }
+  /** Da nombre y posición a marcas guardadas antes de que existiera la ruta. */
+  adopt(places: Iterable<Stop>): void {
+    const known = new Set(this.route.map((s) => s.id));
+    const missing = [...places].filter((p) => !known.has(p.id) && this.inRoute(p));
+    if (!missing.length) return;
+    missing.forEach((p) => this.addStop(p));
     this.commit();
   }
   import(s: Snapshot): void {
@@ -116,6 +153,7 @@ export class Store {
     this.occupied.clear();
     this.reviewed.clear();
     this.marks.clear();
+    this.route = [];
     this.commit();
   }
 
@@ -126,6 +164,7 @@ export class Store {
       occupied: [...this.occupied],
       reviewed: [...this.reviewed],
       marks: Object.fromEntries(this.marks),
+      route: this.route,
     };
   }
 
@@ -134,6 +173,19 @@ export class Store {
     for (const k of s.occupied ?? []) this.occupied.add(k);
     for (const k of s.reviewed ?? []) this.reviewed.add(k);
     for (const [id, m] of Object.entries(s.marks ?? {})) this.marks.set(id, m);
+    for (const v of s.route ?? []) {
+      const stop = parseStop(v);
+      if (stop && this.inRoute(stop)) this.addStop(stop);
+    }
+  }
+
+  private inRoute(s: Stop): boolean {
+    const mark = this.marks.get(s.id);
+    return mark === 'pendiente' || mark === 'propuesto';
+  }
+  private addStop({ id, title, lat, lng, draft }: Stop): void {
+    if (this.route.some((s) => s.id === id)) return;
+    this.route.push({ id, title, lat, lng, ...(draft ? { draft } : {}) });
   }
 
   private index(): void {
