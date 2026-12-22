@@ -1,8 +1,8 @@
 import { locate, locationProblem, recentLocation } from './location';
 import type { Stop } from './route';
 import type { LatLng } from './s2';
+import { embedded, WAYFARER } from './storage';
 
-const WAYFARER = 'https://wayfarer.scopely.com';
 /** Loading Wayfarer and getting its script to answer. */
 const REPLY_MS = 30_000;
 /** Once the script has accepted it: location plus two requests with their own limits. */
@@ -31,7 +31,7 @@ interface Wanted {
  * after a click by the user. No credentials ever reach this side.
  */
 export class Drafter {
-  private tab: Window | null = null;
+  private tab: Window | null = embedded ? window.parent : null;
   private wanted: Wanted | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private script = '';
@@ -98,7 +98,7 @@ export class Drafter {
     clearTimeout(this.timer);
     this.wanted = undefined;
     // No answer: that tab may no longer have the script, so next time it is opened again.
-    if (result === 'silent') this.tab = null;
+    if (result === 'silent' && !embedded) this.tab = null;
     if (!w) return;
     const parts = [result, detail, !w.user && locationProblem(), `script ${this.script || '?'}`];
     this.onResult(w.stop.id, { result, attested, detail: parts.filter(Boolean).join(' · ') });

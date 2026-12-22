@@ -1,3 +1,4 @@
+import { embedded } from './storage';
 /**
  * Names used to be in Spanish, in the URL and in the browser's storage. This keeps
  * old links, QR codes, backups and saved data working. It must be imported first:
@@ -50,6 +51,6 @@ export function upgradeHash(): void {
 }
 
 if (typeof window !== 'undefined') {
-  upgradeStorage(localStorage);
+  if (!embedded) upgradeStorage(localStorage);
   upgradeHash();
 }

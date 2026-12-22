@@ -6,6 +6,7 @@ import { BASEMAPS, isDark, loadSettings, onSystemTheme, saveSettings, THEMES, ty
 import { CATEGORIES, LEVELS, type Category, type Level } from './classify';
 import { h, link } from './dom';
 import { CAPTURE_KEY, createLoadView } from './loadView';
+import { WayfarerMap } from './embed';
 import { MapView, POI_COLORS, type Hit } from './map';
 import { firstVisit, saveView, startView } from './start';
 import { PlaceLoader, type LoaderState } from './overpass';
@@ -13,6 +14,7 @@ import { decodeRoute, directionsUrl, type Stop } from './route';
 import { createRouteView } from './routeView';
 import { gymsFor, POWERSPOT_MIN_M, toNextGym } from './rules';
 import { SchoolIndex } from './schools';
+import { embedded, onStored, storage } from './storage';
 import { cellCenter, cellKey, cellToken, cover, parseKey, type LatLng } from './s2';
 import { isInactive, isManual, KEY as DATA_KEY, l14Of, l17Of, MARKS, occupies, POI_TYPES, Store, type Mark, type Poi, type PoiType } from './store';
 
@@ -57,7 +59,7 @@ let detail: Detail | undefined;
 let loader: LoaderState = { pending: 0, failed: 0 };
 
 const store = new Store(
-  localStorage,
+  storage,
   () => refresh(),
   () => flash(t('The browser is out of space. Export your data so you do not lose it.')),
 );
@@ -90,10 +92,12 @@ const routeView = createRouteView({
   outcome: (at) => h('div', {}, ...schoolWarning(at), outcome(at, l17Of(at))),
 });
 
-const loadView = createLoadView({ store, view, flash, refresh, saveFile, show: () => show('load') });
+const wayfarer = embedded ? new WayfarerMap(refresh) : undefined;
+const loadView = createLoadView({ store, view, wayfarer, flash, refresh, saveFile, show: () => show('load') });
 
 function onMove(): void {
   if (view.zoom >= MIN_LOAD_ZOOM) places.request(view.bounds);
+  wayfarer?.follow(view.bounds, view.zoom);
   saveView(view.map);
   retries = 0;
   renderLoader();
@@ -175,7 +179,12 @@ function renderHint(): void {
   const known =
     cells.some((c) => c.reviewed) ||
     [...store.pois.values()].some((p) => p.lat >= south && p.lat <= north && p.lng >= west && p.lng <= east);
-  if (!known) return say('load', t('First, load the Wayfarer POIs for this area. Without them there is no telling which cells are free.'), t('Load POIs'), () => show('load'));
+  if (wayfarer) {
+    if (!known && wayfarer.slow) return say('slow', t('Wayfarer is not sending the POIs for this area. Check that you are signed in.'), t('See Wayfarer'), () => wayfarer.leave());
+    hint.hidden = true;
+    return;
+  }
+  if (!known) return say('load', t('First, open the map in Wayfarer. Without its POIs there is no telling which cells are free.'), t('How to open it'), () => show('load'));
   hint.hidden = true;
 }
 
@@ -685,7 +694,8 @@ function renderMenu(): void {
       go('favourites', '★', t('Favourites'), store.stops('pending').length),
       go('candidates', '●', t('Candidates in this area')),
       go('cells', '▦', t('Cells close to a gym')),
-      go('load', '⇩', t('Load POIs'), store.pois.size),
+      go('load', '⇩', embedded ? t('Backup and transfer') : t('Load POIs'), store.pois.size),
+      ...(wayfarer ? [h('button', { type: 'button', id: 'leave', onclick: () => wayfarer.leave() }, h('span', { 'aria-hidden': 'true' }, '↗'), t('See Wayfarer'))] : []),
     ),
     h(
       'details',
@@ -843,9 +853,9 @@ window.addEventListener('hashchange', () => {
 });
 
 // Another tab of the app has saved changes: otherwise this one would show old data and overwrite them.
-window.addEventListener('storage', (e) => {
-  if (e.key === DATA_KEY || e.key === null) store.reload();
-  if (e.key === CAPTURE_KEY) refresh();
+onStored((key) => {
+  if (key === DATA_KEY || key === null) store.reload();
+  if (key === CAPTURE_KEY) refresh();
 });
 
 // ---------- New version ----------

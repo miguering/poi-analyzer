@@ -1,9 +1,6 @@
 /** Spanish translation. The key is the English text exactly as it appears in the code. */
 export const es: Record<string, string> = {
   // Interface
-  ' while signed in, and pan around the area zoomed in.': ' con tu sesión y recorre la zona de cerca.',
-  '. On mobile it works with Firefox for Android.': '. En móvil funciona con Firefox para Android.',
-  'Open the ': 'Abre el ',
   'Zoom in on the map to see the cells in this area.': 'Acércate en el mapa para ver las celdas de la zona.',
   'Zoom in on the map to see the candidates in this area.': 'Acércate en el mapa para ver los candidatos de la zona.',
   'Expand or collapse the panel': 'Ampliar o reducir el panel',
@@ -24,8 +21,6 @@ export const es: Record<string, string> = {
   'Would add a PokéStop': 'Daría una poképarada',
   'OpenStreetMap data': 'Datos de OpenStreetMap',
   'Search is not responding. Try again in a moment.': 'El buscador no responde. Prueba otra vez en un momento.',
-  'The script reads what Wayfarer already shows you and saves the drafts you ask for. Your cookies never leave your browser. Even so, the Scopely terms forbid extracting its content and automating its site, and your account could be suspended.':
-    'El script lee lo que Wayfarer ya te muestra y guarda los borradores que pidas. Tus cookies no salen de tu navegador. Aun así, las condiciones de Scopely prohíben extraer su contenido y automatizar su web, y podrían suspender tu cuenta.',
   'Export on your computer and import on your phone to take the data with you. GeoJSON and CSV with lat and lng columns also work.':
     'Exporta en el ordenador e importa en el móvil para llevarte los datos a la calle. También admite GeoJSON y CSV con columnas lat y lng.',
   'Export my data': 'Exportar mis datos',
@@ -69,7 +64,6 @@ export const es: Record<string, string> = {
   'Only those that would complete a gym': 'Solo los que completarían un gimnasio',
   'It does not look suitable for a Power Spot either, which needs about {m} m of separation.':
     'Tampoco parece apto para nodo energético, que necesita unos {m} m de separación.',
-  'Bring them from Wayfarer': 'Traerlos de Wayfarer',
   'View on OpenStreetMap': 'Ver en OpenStreetMap',
   'View its cell': 'Ver su celda',
   'It already has all three possible gyms': 'Ya tiene los tres gimnasios posibles',
@@ -77,7 +71,6 @@ export const es: Record<string, string> = {
   'cell taken': 'celda ocupada',
   'cell not reviewed': 'celda sin revisar',
   'would add a gym': 'daría gimnasio',
-  'Wayfarer map here': 'mapa de Wayfarer aquí',
   'capture script': 'script de captura',
   'not reviewed': 'sin revisar',
   '{n} POIs saved': '{n} POIs guardados',
@@ -89,7 +82,6 @@ export const es: Record<string, string> = {
   '{n} · {m} more': '{n} · faltan {m}',
   '{n} · not reviewed': '{n} · sin revisar',
   '“{name}” is {m} m away.': '«{name}» está a {m} m.',
-  'Delete all your POIs, cells and marks from this browser?': '¿Borrar todos tus POIs, celdas y marcas de este navegador?',
   'Save the places you want to visit and photograph here. You can then sort them by distance, open the route in Google Maps and send them to your phone.':
     'Guarda aquí los sitios que quieres visitar para hacerles la foto. Luego podrás ordenarlos por cercanía, abrir el recorrido en Google Maps y pasarlos al móvil.',
   'Removed {n} that are gone.': 'Quitados {n} que ya no están.',
@@ -103,7 +95,6 @@ export const es: Record<string, string> = {
   'Wayfarer lists it as inactive in Pokémon GO, so it no longer counts towards gyms.':
     'Wayfarer la da como inactiva en Pokémon GO, así que ya no cuenta para los gimnasios.',
   'There is a new version. Reload the page to use it.': 'Hay una versión nueva. Recarga la página para usarla.',
-  'POIs arrive here on their own as you move that map.': 'Los POIs llegan aquí solos mientras mueves ese mapa.',
   'POIs arriving from Wayfarer: {n} new.': 'Llegan POIs de Wayfarer: {n} nuevos.',
   'What the map shows': 'Qué se ve en el mapa',
   PokéStops: 'Poképaradas',
@@ -128,7 +119,6 @@ export const es: Record<string, string> = {
     'Está en el recinto de un centro escolar. Wayfarer rechaza todo lo que hay dentro, incluso las pistas que se abren al público.',
 
   'Zoom in or search for your city.': 'Acércate o busca tu ciudad.',
-  'First, load the Wayfarer POIs for this area. Without them there is no telling which cells are free.': 'Primero carga los POIs de Wayfarer de esta zona. Sin ellos no se sabe qué celdas están libres.',
   'Candidates in this area': 'Candidatos de esta zona',
   'Cells close to a gym': 'Celdas cerca de un gimnasio',
   'Wayfarer would reject it': 'Wayfarer lo rechazaría',
@@ -342,6 +332,21 @@ export const es: Record<string, string> = {
     'Tiene dedicatoria o valor artístico, que es lo que puede salvar a un banco.',
   'It looks like a chain, and those rarely pass except in rural areas.': 'Parece una cadena, y casi nunca pasan salvo en zonas rurales.',
 
+  // Inside Wayfarer
+  'The POIs load on their own as you move this map.': 'Los POIs se cargan solos al mover este mapa.',
+  'The app opens on the Wayfarer site, with its POIs already on the map.': 'La app se abre en la web de Wayfarer, con sus POIs ya en el mapa.',
+  '. On Android it works with Firefox and Edge, not with Chrome. On iPhone, use Safari with ': '. En Android funciona con Firefox y Edge, no con Chrome. En iPhone, usa Safari con ',
+  'Wayfarer script': 'script para Wayfarer',
+  'Open it with the button below and sign in to Wayfarer if it asks you to.': 'Ábrela con el botón de abajo e inicia sesión en Wayfarer si te lo pide.',
+  'Open in Wayfarer': 'Abrir en Wayfarer',
+  'The first time, it takes your favourites and POIs from here with it.': 'La primera vez se lleva tus favoritos y los POIs que tengas aquí.',
+  'The script reads what Wayfarer already shows you, moves its map to the area you are looking at and saves the drafts you ask for. Your cookies never leave your browser. Even so, the Scopely terms forbid extracting its content and automating its site, and your account could be suspended.': 'El script lee lo que Wayfarer ya te muestra, mueve su mapa a la zona que miras y guarda los borradores que pidas. Tus cookies no salen de tu navegador. Aun así, las condiciones de Scopely prohíben extraer su contenido y automatizar su web, y podrían suspender tu cuenta.',
+  'Tap again to delete everything': 'Pulsa otra vez para borrarlo todo',
+  'Your favourites and POIs are now here too.': 'Tus favoritos y POIs ya están también aquí.',
+  'Wayfarer is not sending the POIs for this area. Check that you are signed in.': 'Wayfarer no envía los POIs de esta zona. Comprueba que tienes la sesión iniciada.',
+  'See Wayfarer': 'Ver Wayfarer',
+  'First, open the map in Wayfarer. Without its POIs there is no telling which cells are free.': 'Primero, abre el mapa en Wayfarer. Sin sus POIs no se sabe qué celdas están libres.',
+  'How to open it': 'Cómo abrirlo',
   // Route and drafts
   'The browser won\'t allow copying. Press and hold the text to copy it.':
     'El navegador no deja copiar. Mantén pulsado el texto para copiarlo.',
