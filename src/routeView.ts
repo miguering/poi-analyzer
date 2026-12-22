@@ -178,38 +178,16 @@ export function createRouteView(ctx: RouteContext) {
     const submit = link(SUBMIT, t('Copy title and open Wayfarer'));
     submit.addEventListener('click', () => copied(title(), t('Title copied.')));
     return [
-      h('button', { type: 'button', class: 'back', onclick: () => ctx.open(undefined) }, t('← Back to favourites')),
       name,
-      h('div', { class: 'actions' }, Object.assign(link(directionsUrl(s), t('Directions')), { className: 'main' })),
       ctx.outcome(s),
-      h('h3', {}, t('Submit it to Wayfarer')),
       ...(s.draft
-        ? [h('p', {}, t('It already has a draft. Open it in Wayfarer, add the photo and text, and submit it.')), h('div', { class: 'actions' }, Object.assign(link(SUBMIT, t('Open my drafts')), { className: 'main' }))]
+        ? [h('p', {}, t('It already has a draft. Open it in Wayfarer, add the photo and text, and submit it.'))]
         : [
             h('p', {}, t('Saves a draft with this title and location. After that you only need to add the photo and text in Wayfarer.')),
-            h(
-              'div',
-              { class: 'actions' },
-              h(
-                'button',
-                {
-                  type: 'button',
-                  id: 'create-draft',
-                  class: 'main',
-                  disabled: saving,
-                  onclick: () => {
-                    problem = undefined;
-                    void drafter.create({ ...stop(), title: title() });
-                    ctx.render();
-                  },
-                },
-                saving ? t('Saving draft…') : t('Create draft in Wayfarer'),
-              ),
-            ),
             ...(problem?.id === s.id
               ? [h('div', { class: 'fact', id: 'draft-problem' }, h('strong', {}, t('The draft was not saved')), h('p', {}, RESULTS[problem.result]), h('p', { class: 'small soft' }, problem.detail))]
               : []),
-            h('p', { class: 'soft small' }, t('Needs the script from the “Load POIs” tab and your Wayfarer session. The Scopely terms forbid automating its site, and your account could be suspended.')),
+            h('p', { class: 'soft small' }, t('Needs the script from the “Load POIs” screen and your Wayfarer session. The Scopely terms forbid automating its site, and your account could be suspended.')),
           ]),
       h(
         'details',
@@ -223,7 +201,11 @@ export function createRouteView(ctx: RouteContext) {
           button('copy-coords', t('Copy coordinates'), () => copied(`${s.lat.toFixed(6)}, ${s.lng.toFixed(6)}`, t('Coordinates copied.'))),
         ),
       ),
-      h('p', { class: 'soft small' }, t('Wayfarer needs you to be within 10 km of the spot. Place the pin accurately from the start: moving it more than 80 m means going back.')),
+      h(
+        'details',
+        { id: 'info' },
+        h('summary', {}, t('More options')),
+        h('p', { class: 'soft small' }, t('Wayfarer needs you to be within 10 km of the spot. Place the pin accurately from the start: moving it more than 80 m means going back.')),
       h(
         'div',
         { class: 'actions' },
@@ -234,7 +216,30 @@ export function createRouteView(ctx: RouteContext) {
           ctx.open(undefined);
         }),
       ),
-      ...(next && next.id !== s.id ? [h('button', { type: 'button', class: 'back', onclick: () => ctx.open(next.id) }, t('Next: {title} →', { title: next.title }))] : []),
+      ),
+      h(
+        'div',
+        { class: 'foot' },
+        s.draft
+          ? Object.assign(link(SUBMIT, t('Open my drafts')), { className: 'main' })
+          : h(
+              'button',
+              {
+                type: 'button',
+                id: 'create-draft',
+                class: 'main',
+                disabled: saving,
+                onclick: () => {
+                  problem = undefined;
+                  void drafter.create({ ...stop(), title: title() });
+                  ctx.render();
+                },
+              },
+              saving ? t('Saving draft…') : t('Create draft'),
+            ),
+        link(directionsUrl(s), t('Directions')),
+        next && next.id !== s.id && button('next', t('Next →'), () => ctx.open(next.id), { title: next.title }),
+      ),
     ];
   }
 

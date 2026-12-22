@@ -135,12 +135,17 @@ export class MapView {
       attributionControl: { compact: true, customAttribution: t('Candidates © OpenStreetMap contributors') },
     });
     this.map.touchZoomRotate.disableRotation();
-    this.map.addControl(new NavigationControl({ showCompass: false }), 'top-right');
     this.map.addControl(
       new GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true }),
-      'top-right',
+      'bottom-right',
     );
-    this.map.addControl(new ScaleControl(), 'bottom-right');
+    // Fingers pinch: the buttons and the scale would only take up room on a phone.
+    if (matchMedia('(pointer: fine)').matches) {
+      this.map.addControl(new NavigationControl({ showCompass: false }), 'bottom-right');
+      this.map.addControl(new ScaleControl(), 'bottom-right');
+    }
+    // The credits fold into their button after a few seconds, as OpenStreetMap allows.
+    setTimeout(() => document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'), 6000);
     this.map.on('style.load', () => this.addLayers());
     this.map.on('moveend', onMove);
     // Key expired, out of quota or used from another domain: back to the normal map.
@@ -194,8 +199,9 @@ export class MapView {
   }
 
   goTo(p: LatLng, zoom = Math.max(this.zoom, 17)): void {
-    const sheet = matchMedia('(max-width: 760px)').matches;
-    this.map.easeTo({ center: p, zoom, offset: [0, sheet ? -innerHeight * 0.2 : 0] });
+    // The sheet covers the bottom of a phone and the right side of a computer.
+    const phone = matchMedia('(max-width: 760px)').matches;
+    this.map.easeTo({ center: p, zoom, offset: phone ? [0, -innerHeight * 0.2] : [-190, 0] });
   }
 
   private set(id: SourceId, features: GeoJSON.Feature[]): void {

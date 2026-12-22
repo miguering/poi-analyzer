@@ -33,18 +33,21 @@ export interface Settings {
   lang: Lang;
   theme: Theme;
   basemap: BasemapId;
+  /** What the user has turned off on the map. */
+  hide: string[];
 }
 
 const KEY = 'poi-analyzer.settings';
 
 export function loadSettings(): Settings {
-  const defaults: Settings = { lang: detectLang(navigator.languages), theme: 'auto', basemap: 'auto' };
+  const defaults: Settings = { lang: detectLang(navigator.languages), theme: 'auto', basemap: 'auto', hide: ['no'] };
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Settings>;
     const s = { ...defaults, ...saved };
     if (!(s.theme in THEMES)) s.theme = 'auto';
     if (!(s.basemap in BASEMAPS)) s.basemap = 'auto';
     if (s.lang !== 'es' && s.lang !== 'en') s.lang = defaults.lang;
+    if (!Array.isArray(s.hide)) s.hide = defaults.hide;
     return s;
   } catch {
     return defaults;

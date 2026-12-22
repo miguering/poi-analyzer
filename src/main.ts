@@ -1,32 +1,37 @@
 import { upgradeHash } from './legacy';
 import './style.css';
 import { gymReachable, matches, SCHOOL_WHY, score, summarize, toCandidate, type Candidate, type CellSummary, type Filters } from './analysis';
-import { listenForCapture } from './bridge';
 import { getLang, LANGS, setLang, t, type Lang } from './i18n';
 import { BASEMAPS, isDark, loadSettings, onSystemTheme, saveSettings, THEMES, type BasemapId, type Theme } from './settings';
 import { CATEGORIES, LEVELS, type Category, type Level } from './classify';
 import { h, link } from './dom';
-import { isOldScript, parseFile, reviewedCells, SCRIPT_VERSION } from './importer';
+import { CAPTURE_KEY, createLoadView } from './loadView';
 import { MapView, POI_COLORS, type Hit } from './map';
 import { firstVisit, saveView, startView } from './start';
 import { PlaceLoader, type LoaderState } from './overpass';
-import { decodeRoute, type Stop } from './route';
+import { decodeRoute, directionsUrl, type Stop } from './route';
 import { createRouteView } from './routeView';
 import { gymsFor, POWERSPOT_MIN_M, toNextGym } from './rules';
 import { SchoolIndex } from './schools';
 import { cellCenter, cellKey, cellToken, cover, parseKey, type LatLng } from './s2';
-import { isManual, KEY as DATA_KEY, l14Of, l17Of, MARKS, occupies, POI_TYPES, Store, type Mark, type Poi, type PoiType } from './store';
+import { isInactive, isManual, KEY as DATA_KEY, l14Of, l17Of, MARKS, occupies, POI_TYPES, Store, type Mark, type Poi, type PoiType } from './store';
 
 type Tab = 'candidates' | 'cells' | 'favourites' | 'load';
 type Detail = { kind: 'candidate' | 'poi' | 'stop'; id: string } | { kind: 'cell'; l17: string; at: LatLng };
 
 const MIN_LOAD_ZOOM = 14;
+/** There are thousands of doubtful ones: from further away they would cover everything else. */
+const DOUBTFUL_ZOOM = 17;
 const LIST_MAX = 120;
+const MAX_RETRIES = 3;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const content = $('content');
 const panel = $('panel');
 const notice = $('notice');
+const hint = $('hint');
+const menu = $('menu');
+const menuButton = $('open-menu');
 
 const settings = loadSettings();
 setLang(settings.lang);
@@ -38,18 +43,18 @@ const incoming = new URLSearchParams(location.hash.slice(1)).get('route');
 const candidates = new Map<string, Candidate>();
 const schools = new SchoolIndex();
 const filters: Filters = {
-  levels: new Set<Level>(['high', 'medium', 'low']),
+  levels: new Set<Level>((Object.keys(LEVELS) as Level[]).filter((l) => !settings.hide.includes(l))),
   categories: new Set<Category>(),
   onlyFree: false,
   onlyGym: false,
   text: '',
 };
 /** Existing POI types hidden from the map. They still count towards gyms. */
-const hiddenPois = new Set<PoiType>();
-let tab: Tab = 'candidates';
+const hiddenPois = new Set<PoiType>((Object.keys(POI_TYPES) as PoiType[]).filter((k) => settings.hide.includes(k)));
+/** List or form shown in the sheet when nothing on the map is selected. */
+let screen: Tab | undefined;
 let detail: Detail | undefined;
 let loader: LoaderState = { pending: 0, failed: 0 };
-let flashing: string | undefined;
 
 const store = new Store(
   localStorage,
@@ -71,7 +76,7 @@ const places = new PlaceLoader(
   },
   (s) => {
     loader = s;
-    renderNotice();
+    renderLoader();
   },
 );
 
@@ -85,10 +90,13 @@ const routeView = createRouteView({
   outcome: (at) => h('div', {}, ...schoolWarning(at), outcome(at, l17Of(at))),
 });
 
+const loadView = createLoadView({ store, view, flash, refresh, saveFile, show: () => show('load') });
+
 function onMove(): void {
   if (view.zoom >= MIN_LOAD_ZOOM) places.request(view.bounds);
   saveView(view.map);
-  renderNotice();
+  retries = 0;
+  renderLoader();
   refresh();
 }
 
@@ -100,7 +108,7 @@ function refresh(): void {
   setTimeout(() => {
     scheduled = false;
     draw();
-    renderShow();
+    renderHint();
     render();
   }, 60);
 }
@@ -121,33 +129,54 @@ function draw(): void {
   const pad = 0.004;
   const near = (p: LatLng) =>
     p.lat >= b.south - pad && p.lat <= b.north + pad && p.lng >= b.west - pad && p.lng <= b.east + pad;
-  const shown = view.zoom < 13 ? [] : [...candidates.values()].filter((c) => near(c) && matches(c, filters, store));
+  const shown = view.zoom < 13 ? [] : [...candidates.values()].filter((c) => near(c) && matches(c, filters, store) && (c.verdict.level !== 'low' || view.zoom >= DOUBTFUL_ZOOM));
   view.drawCandidates(shown, store.marks, (k) => store.isOccupied(k));
   view.drawPois(view.zoom < 11.5 ? [] : [...store.pois.values()].filter((p) => near(p) && !hiddenPois.has(shownType(p))));
   view.drawRoute(store.stops('pending'));
   visible = shown.filter((c) => c.lat >= b.south && c.lat <= b.north && c.lng >= b.west && c.lng <= b.east);
 }
 
-function renderNotice(): void {
-  const button = (text: string, run: () => void) => h('button', { type: 'button', onclick: run }, text);
-  let body: (Node | string)[] = [];
-  if (flashing) body = [flashing];
-  else if (view.zoom < MIN_LOAD_ZOOM) body = [t('Zoom in to search for candidates')];
-  else if (loader.pending) body = [t('Searching OpenStreetMap for candidates ({n})', { n: loader.pending })];
-  else if (loader.failed)
-    body = [t('OpenStreetMap did not respond for part of the map.'), button(t('Retry'), () => places.retry(view.bounds))];
-  notice.replaceChildren(...body);
-  notice.hidden = !body.length;
+let retries = 0;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+/** OpenStreetMap works in the background: a thin line while it loads, and it retries by itself. */
+function renderLoader(): void {
+  $('progress').hidden = !loader.pending;
+  const failed = !loader.pending && loader.failed > 0;
+  $('retry').hidden = !failed || retries < MAX_RETRIES;
+  clearTimeout(retryTimer);
+  if (failed && retries < MAX_RETRIES) {
+    retryTimer = setTimeout(() => {
+      retries++;
+      places.retry(view.bounds);
+    }, 10_000 * 2 ** retries);
+  }
 }
 
+let flashTimer: ReturnType<typeof setTimeout> | undefined;
+/** Only to answer something the user has just done. */
 function flash(text: string): void {
-  flashing = text;
-  renderNotice();
-  setTimeout(() => {
-    if (flashing !== text) return;
-    flashing = undefined;
-    renderNotice();
-  }, 6000);
+  notice.textContent = text;
+  notice.hidden = false;
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => (notice.hidden = true), 4500);
+}
+
+/** The one thing to do next, when the map cannot be of use yet. */
+function renderHint(): void {
+  const say = (id: string, text: string, action: string, run: () => void) => {
+    if (hint.dataset.id !== id) {
+      hint.dataset.id = id;
+      hint.replaceChildren(h('p', {}, text), h('button', { type: 'button', onclick: run }, action));
+    }
+    hint.hidden = !panel.hidden || !menu.hidden;
+  };
+  if (view.zoom < MIN_LOAD_ZOOM) return say('zoom', t('Zoom in or search for your city.'), t('Search'), () => showMenu(true, '#city'));
+  const { south, north, west, east } = view.bounds;
+  const known =
+    cells.some((c) => c.reviewed) ||
+    [...store.pois.values()].some((p) => p.lat >= south && p.lat <= north && p.lng >= west && p.lng <= east);
+  if (!known) return say('load', t('First, load the Wayfarer POIs for this area. Without them there is no telling which cells are free.'), t('Load POIs'), () => show('load'));
+  hint.hidden = true;
 }
 
 function onHit(hit: Hit): void {
@@ -162,12 +191,19 @@ function open(d: Detail | undefined, move = true): void {
   if (d?.kind === 'candidate') at = candidates.get(d.id);
   if (d?.kind === 'poi') at = store.pois.get(d.id);
   if (d?.kind === 'stop') at = stopOf(d.id);
-  if (d?.kind === 'stop') tab = 'favourites';
   view.select(d?.kind === 'cell' ? d.l17 : at && l17Of(at), at);
   if (at && move) view.goTo(at);
-  if (d && panel.dataset.size === 'peek') panel.dataset.size = 'half';
+  if (d) showMenu(false);
+  panel.dataset.size = 'half';
   render();
   content.scrollTop = 0;
+  renderHint();
+}
+
+function show(next: Tab | undefined): void {
+  screen = next;
+  showMenu(false);
+  open(undefined);
 }
 
 // ---------- Panel ----------
@@ -186,7 +222,10 @@ function render(): void {
   else if (p) body = poiDetail(p);
   else if (s) body = routeView.detail(s);
   else if (detail?.kind === 'cell') body = cellDetail(detail.l17, detail.at);
-  else body = [tabs(), ...{ candidates: candidatesTab, cells: cellsTab, favourites: routeView.tab, load: dataTab }[tab]()];
+  else if (screen) body = { candidates: candidatesTab, cells: cellsTab, favourites: routeView.tab, load: loadView.tab }[screen]();
+  else body = [];
+  panel.hidden = !body.length;
+  $('back').hidden = !(detail && screen);
 
   const next = body.map((e) => e.outerHTML).join('');
   if (next === lastBody) return;
@@ -203,77 +242,21 @@ function render(): void {
   }
 }
 
-function tabs(): HTMLElement {
-  const names: Record<Tab, string> = { candidates: t('Candidates'), cells: t('Cells'), favourites: t('Favourites'), load: t('Load POIs') };
-  return h(
-    'div',
-    { class: 'tabs', role: 'tablist' },
-    ...(Object.keys(names) as Tab[]).map((k) =>
-      h(
-        'button',
-        {
-          type: 'button',
-          role: 'tab',
-          id: `tab-${k}`,
-          'aria-selected': String(k === tab),
-          onclick: () => {
-            tab = k;
-            render();
-            content.scrollTop = 0;
-          },
-        },
-        names[k],
-      ),
-    ),
-  );
-}
-
 function toggle<T>(set: Set<T>, v: T): void {
   if (!set.delete(v)) set.add(v);
   refresh();
 }
 
+const button = (id: string, text: string, onclick: () => void, extra: Record<string, string> = {}) =>
+  h('button', { type: 'button', id, onclick, ...extra }, text);
+/** Main actions, always in reach of the thumb at the bottom of the sheet. */
+const foot = (...actions: (HTMLElement | false)[]) => h('div', { class: 'foot' }, ...actions);
+const directions = (p: LatLng) => link(directionsUrl(p), t('Directions'));
+
 const check = (id: string, text: string, on: boolean, change: () => void) =>
   h('label', { class: 'check' }, h('input', { id, type: 'checkbox', checked: on, onchange: change }), text);
 
 const shownType = (p: Poi): PoiType => (p.absent ? 'wayspot' : p.type);
-const POI_CHIPS: Record<PoiType, string> = { stop: 'PokéStops', gym: 'Gyms', powerspot: 'Power Spots', wayspot: 'Out of the game' };
-
-let lastShow = '';
-/** On top of the map and always at hand: which existing POIs and candidates are shown. */
-function renderShow(): void {
-  const total: Record<Level, number> = { high: 0, medium: 0, low: 0, no: 0 };
-  const b = view.bounds;
-  const any: Filters = { ...filters, levels: new Set(Object.keys(LEVELS) as Level[]) };
-  for (const c of candidates.values()) {
-    if (c.lat < b.south || c.lat > b.north || c.lng < b.west || c.lng > b.east) continue;
-    if (matches(c, any, store)) total[c.verdict.level]++;
-  }
-  const pois: Record<PoiType, number> = { stop: 0, gym: 0, powerspot: 0, wayspot: 0 };
-  for (const p of store.pois.values()) {
-    if (p.lat >= b.south && p.lat <= b.north && p.lng >= b.west && p.lng <= b.east) pois[shownType(p)]++;
-  }
-  const chip = (id: string, dot: HTMLElement, name: string, n: number, title: string, on: boolean, onclick: () => void) =>
-    h('button', { type: 'button', id, class: 'chip', title, 'aria-pressed': String(on), onclick }, dot, `${name} ${n}`);
-  const chips = [
-    ...(Object.keys(POI_CHIPS) as PoiType[]).map((k) =>
-      chip(`poi-${k}`, h('span', { class: 'dot poi', style: `background:${POI_COLORS[k]}` }), t(POI_CHIPS[k]), pois[k], t(POI_TYPES[k]), !hiddenPois.has(k), () => toggle(hiddenPois, k)),
-    ),
-    ...(Object.keys(LEVELS) as Level[]).map((l) =>
-      chip(`level-${l}`, h('span', { class: `dot ${l}` }), t(LEVELS[l].name), total[l], t(LEVELS[l].hint), filters.levels.has(l), () => toggle(filters.levels, l)),
-    ),
-  ];
-  const next = chips.map((c) => c.outerHTML).join('');
-  if (next === lastShow) return;
-  lastShow = next;
-  const box = $('show');
-  const focused = box.contains(document.activeElement) ? document.activeElement!.id : undefined;
-  const scroll = box.scrollLeft;
-  box.replaceChildren(...chips);
-  box.scrollLeft = scroll;
-  if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
-}
-
 function candidatesTab(): HTMLElement[] {
   const sorted = visible
     .map((c) => ({ c, s: score(c, store) }))
@@ -294,6 +277,7 @@ function candidatesTab(): HTMLElement[] {
   });
 
   return [
+    h('h2', {}, t('Candidates in this area')),
     h(
       'details',
       { id: 'more' },
@@ -369,6 +353,7 @@ function cellsTab(): HTMLElement[] {
     );
   if (!useful.length) return [h('p', { class: 'soft' }, t('Zoom in on the map to see the cells in this area.'))];
   return [
+    h('h2', {}, t('Cells close to a gym')),
     h('p', { class: 'soft small' }, t('L14 cells on screen, closest to a new gym first.')),
     h(
       'ul',
@@ -400,50 +385,46 @@ function cellsTab(): HTMLElement[] {
 const missingText = (n: number) =>
   n === 0 ? t('It already has all three possible gyms') : n === 1 ? t('1 more for another gym') : t('{n} more for another gym', { n });
 
-const back = () => h('button', { type: 'button', class: 'back', onclick: () => open(undefined) }, t('← Back'));
-
 function schoolWarning(at: LatLng): HTMLElement[] {
   const school = schools.at(at);
   if (!school) return [];
   return [h('div', { class: 'fact' }, h('strong', {}, school.name || t('School')), h('p', {}, t(SCHOOL_WHY)))];
 }
 
+const nearText = (at: LatLng) => {
+  const near = store.nearest(at, occupies);
+  return near ? t('The nearest stop or gym is “{name}”, {m} m away.', { name: near.poi.title, m: Math.round(near.meters) }) : '';
+};
+
 /** What would happen in Pokémon GO if a Wayspot were accepted here. */
 function outcome(at: LatLng, l17: string): HTMLElement {
   const l14 = l14Of(l17);
   const n = store.count(l14);
   const near = store.nearest(at, occupies);
-  const nearText = near ? t('The nearest stop or gym is “{name}”, {m} m away.', { name: near.poi.title, m: Math.round(near.meters) }) : '';
+  const fact = (kind: string, title: string, text: string) => h('div', { class: `fact ${kind}` }, h('strong', {}, title), h('p', {}, text));
   if (store.isOccupied(l17)) {
     const spot =
       near && near.meters < POWERSPOT_MIN_M
         ? t('It does not look suitable for a Power Spot either, which needs about {m} m of separation.', { m: POWERSPOT_MIN_M })
         : t('It could appear as a Power Spot, but the game decides that.');
-    return h('div', { class: 'fact' }, h('strong', {}, t('The L17 cell is already taken')), h('p', {}, `${t('It would not become a PokéStop.')} ${spot} ${nearText}`));
+    return fact('', t('It would not become a PokéStop.'), `${t('The L17 cell is already taken')}. ${spot}`);
   }
   if (!store.reviewed.has(l14)) {
-    return h(
-      'div',
-      { class: 'fact' },
-      h('strong', {}, t('Cell not reviewed')),
-      h('p', {}, `${t('There is no recorded stop in this L17 cell, but you have not loaded the POIs in this area yet.')} ${nearText}`),
-    );
+    return fact('', t('Cell not reviewed'), t('There is no recorded stop in this L17 cell, but you have not loaded the POIs in this area yet.'));
   }
   const gym = gymsFor(n + 1) > gymsFor(n);
-  return h(
-    'div',
-    { class: gym ? 'fact gym' : 'fact good' },
-    h('strong', {}, gym ? t('Would add a PokéStop and a new gym') : t('Would add a PokéStop')),
-    h('p', {}, `${t('The L14 cell would go from {n} to {m}.', { n, m: n + 1 })} ${gym ? '' : missingText(toNextGym(n + 1)) + '.'} ${nearText}`),
+  return fact(
+    gym ? 'gym' : 'good',
+    gym ? t('Would add a PokéStop and a new gym') : t('Would add a PokéStop'),
+    `${t('The L14 cell would go from {n} to {m}.', { n, m: n + 1 })} ${gym ? '' : missingText(toNextGym(n + 1)) + '.'}`,
   );
 }
 
-function goActions(p: LatLng): HTMLElement {
+function mapLinks(p: LatLng): HTMLElement {
   const q = `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`;
   return h(
     'div',
     { class: 'actions' },
-    Object.assign(link(`https://www.google.com/maps/dir/?api=1&destination=${q}`, t('Directions')), { className: 'main' }),
     link(`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${q}`, 'Street View'),
     link(`https://www.google.com/maps/search/?api=1&query=${q}`, 'Google Maps'),
     link(`https://wayfarer.scopely.com/mapview?lat=${p.lat.toFixed(6)}&lng=${p.lng.toFixed(6)}&z=17`, 'Wayfarer'),
@@ -453,77 +434,74 @@ function goActions(p: LatLng): HTMLElement {
 function candidateDetail(c: Candidate): HTMLElement[] {
   const mark = store.marks.get(c.id);
   const duplicate = store.nearest(c);
+  const favourite = mark === 'pending';
+  const { level, why, label } = c.verdict;
   return [
-    back(),
     h('h2', {}, c.title),
-    h('p', { class: 'soft' }, h('span', { class: `dot ${c.verdict.level}` }), ` ${t(c.verdict.label)}, ${t(LEVELS[c.verdict.level].one)}`),
-    h('p', {}, t(c.verdict.why)),
-    ...(c.school && c.verdict.why === SCHOOL_WHY ? [h('p', { class: 'soft small' }, t('School: {name}', { name: c.school }))] : []),
+    h('p', { class: 'soft' }, h('span', { class: `dot ${level}` }), ` ${t(label)}, ${t(LEVELS[level].one)}`),
     ...(duplicate && duplicate.meters < 20
       ? [h('div', { class: 'fact' }, h('strong', {}, t('Possible duplicate')), h('p', {}, t('“{name}” is {m} m away.', { name: duplicate.poi.title, m: Math.round(duplicate.meters) })))]
       : []),
-    outcome(c, c.l17),
-    goActions(c),
-    h(
-      'div',
-      { class: 'actions' },
-      ...(Object.keys(MARKS) as Mark[]).map((m) =>
-        h(
-          'button',
-          { type: 'button', id: `mark-${m}`, 'aria-pressed': String(mark === m), onclick: () => store.setMark(c.id, mark === m ? undefined : m, c) },
-          t(MARKS[m]),
-        ),
-      ),
-    ),
-    ...(stopOf(c.id)
-      ? [h('div', { class: 'actions' }, h('button', { type: 'button', id: 'propose', class: 'main', onclick: () => open({ kind: 'stop', id: c.id }) }, t('Submit to Wayfarer')))]
-      : []),
+    level === 'no' ? h('div', { class: 'fact' }, h('strong', {}, c.school && why === SCHOOL_WHY ? c.school : t('Wayfarer would reject it')), h('p', {}, t(why))) : outcome(c, c.l17),
     h(
       'details',
-      { id: 'tags' },
-      h('summary', {}, t('OpenStreetMap data')),
+      { id: 'info' },
+      h('summary', {}, t('More information')),
+      ...(level === 'no' ? [] : [h('p', {}, t(why))]),
+      h('p', {}, nearText(c)),
+      mapLinks(c),
+      h(
+        'div',
+        { class: 'actions' },
+        ...(['proposed', 'discarded'] as Mark[]).map((m) =>
+          button(`mark-${m}`, t(MARKS[m]), () => store.setMark(c.id, mark === m ? undefined : m, c), { 'aria-pressed': String(mark === m) }),
+        ),
+        button('its-cell', t('View its cell'), () => open({ kind: 'cell', l17: c.l17, at: c }, false)),
+      ),
+      h('h3', {}, t('OpenStreetMap data')),
       h('dl', {}, ...Object.entries(c.tags).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
       link(`https://www.openstreetmap.org/${c.id}`, t('View on OpenStreetMap')),
     ),
-    h('button', { type: 'button', class: 'back', onclick: () => open({ kind: 'cell', l17: c.l17, at: c }, false) }, t('View its cell →')),
+    foot(
+      button('mark-pending', favourite ? `★ ${t('Favourite')}` : `☆ ${t('Favourite')}`, () => store.setMark(c.id, favourite ? undefined : 'pending', c), { 'aria-pressed': String(favourite) }),
+      button('propose', t('Draft'), () => {
+        if (!stopOf(c.id)) store.setMark(c.id, 'pending', c);
+        open({ kind: 'stop', id: c.id });
+      }),
+      directions(c),
+    ),
   ];
 }
 
-const isInactive = (p: Poi) => p.type === 'wayspot' && /(STOP|GYM) INACTIVE/.test(p.game ?? '');
 const poiType = (p: Poi) => (p.absent ? `${t(POI_TYPES[p.type])}, ${t('not in the game')}` : t(POI_TYPES[p.type]));
 
 function poiDetail(p: Poi): HTMLElement[] {
   return [
-    back(),
     h('h2', {}, p.title),
     h('p', { class: 'soft' }, poiType(p)),
-    ...(p.game ? [h('p', { class: 'soft small' }, t('Wayfarer data: {game}', { game: p.game }))] : []),
     ...(isInactive(p)
       ? [h('div', { class: 'fact' }, h('p', {}, t('Wayfarer lists it as inactive in Pokémon GO, so it no longer counts towards gyms.')))]
       : []),
     ...(p.game === undefined && !isManual(p) && occupies(p)
       ? [h('p', { class: 'soft small' }, t('It is not known whether it is active: it was loaded with an old script. The new one is in “Load POIs”.'))]
       : []),
-    goActions(p),
     h(
-      'div',
-      { class: 'actions' },
-      h('button', { type: 'button', onclick: () => open({ kind: 'cell', l17: l17Of(p), at: p }, false) }, t('View its cell')),
-      ...(p.type === 'stop' || p.type === 'gym'
-        ? [h('button', { type: 'button', id: 'absent', 'aria-pressed': String(!!p.absent), onclick: () => store.toggleAbsent(p.id) }, t('Not in the game'))]
-        : []),
+      'details',
+      { id: 'info' },
+      h('summary', {}, t('More information')),
+      ...(p.game ? [h('p', { class: 'soft small' }, t('Wayfarer data: {game}', { game: p.game }))] : []),
+      mapLinks(p),
       h(
-        'button',
-        {
-          type: 'button',
-          onclick: () => {
-            store.removePoi(p.id);
-            open(undefined);
-          },
-        },
-        t('Remove this POI'),
+        'div',
+        { class: 'actions' },
+        (p.type === 'stop' || p.type === 'gym') && button('absent', t('Not in the game'), () => store.toggleAbsent(p.id), { 'aria-pressed': String(!!p.absent) }),
+        button('remove-poi', t('Remove this POI'), () => {
+          store.removePoi(p.id);
+          open(undefined);
+        }),
       ),
     ),
+    foot(button('its-cell', t('View its cell'), () => open({ kind: 'cell', l17: l17Of(p), at: p }, false)), directions(p)),
   ];
 }
 
@@ -534,56 +512,38 @@ function cellDetail(l17: string, at: LatLng): HTMLElement[] {
   const here = [...candidates.values()].filter((c) => c.l17 === l17 && c.verdict.level !== 'no').sort((a, b) => score(b, store) - score(a, store));
   const pois = store.poisIn(l17);
   const byHand = store.occupied.has(l17);
-  const locked = pois.some(occupies);
   const name = h('input', { id: 'poi-name', class: 'field', placeholder: t('POI name'), 'aria-label': t('POI name') }) as HTMLInputElement;
   const add = (type: PoiType) => {
     store.addPois([{ id: `manual-${Date.now()}`, title: name.value.trim() || t(POI_TYPES[type]), lat: at.lat, lng: at.lng, type }]);
     flash(t('POI added.'));
   };
   return [
-    back(),
-    h('h2', {}, n === 1 ? t('L14 cell with 1 stop or gym') : t('L14 cell with {n} stops and gyms', { n })),
-    h('p', {}, reviewed ? missingText(toNextGym(n)) + '.' : t('Not reviewed yet: there may be stops that are not recorded here.')),
-    h(
-      'div',
-      { class: 'actions' },
-      h(
-        'button',
-        { type: 'button', id: 'review', 'aria-pressed': String(reviewed), onclick: () => store.toggleReviewed(l14) },
-        reviewed ? t('Reviewed') : t('Mark L14 as reviewed'),
-      ),
-    ),
-    ...(n ? [countedList(l14)] : []),
-    h('h3', {}, t('Selected L17 cell')),
+    h('h2', {}, reviewed || n ? missingText(toNextGym(n)) : t('Cell not reviewed')),
+    h('p', { class: 'soft' }, n === 1 ? t('L14 cell with 1 stop or gym') : t('L14 cell with {n} stops and gyms', { n }), !reviewed && n > 0 && `, ${t('not reviewed')}`),
     ...schoolWarning(at),
     outcome(at, l17),
-    ...(locked
-      ? []
-      : [
-          h(
-            'div',
-            { class: 'actions' },
-            h('button', { type: 'button', id: 'occupy', 'aria-pressed': String(byHand), onclick: () => store.toggleOccupied(l17) }, byHand ? t('Marked as taken') : t('Mark as taken')),
-          ),
-        ]),
     ...(pois.length ? [h('ul', { class: 'list' }, ...pois.map((p) => h('li', {}, poiRow(p))))] : []),
     ...(here.length
       ? [h('h3', {}, t('Candidates in this cell')), h('ul', { class: 'list' }, ...here.slice(0, 40).map((c) => h('li', {}, candidateRow(c))))]
       : []),
+    ...(n ? [countedList(l14)] : []),
     h(
       'details',
-      { id: 'add-poi' },
-      h('summary', {}, t('Add an existing POI at this point')),
-      name,
+      { id: 'info' },
+      h('summary', {}, t('More options')),
+      mapLinks(at),
       h(
         'div',
         { class: 'actions' },
-        ...(Object.keys(POI_TYPES) as PoiType[]).map((k) => h('button', { type: 'button', onclick: () => add(k) }, t(POI_TYPES[k]))),
+        button('review', reviewed ? t('Reviewed') : t('Mark L14 as reviewed'), () => store.toggleReviewed(l14), { 'aria-pressed': String(reviewed) }),
+        !pois.some(occupies) && button('occupy', byHand ? t('Marked as taken') : t('Mark as taken'), () => store.toggleOccupied(l17), { 'aria-pressed': String(byHand) }),
       ),
+      h('h3', {}, t('Add an existing POI at this point')),
+      name,
+      h('div', { class: 'actions' }, ...(Object.keys(POI_TYPES) as PoiType[]).map((k) => button(`add-${k}`, t(POI_TYPES[k]), () => add(k)))),
+      h('p', { class: 'soft small' }, `S2 L17 ${cellToken(parseKey(l17))}, L14 ${cellToken(parseKey(l14))}`),
     ),
-    h('div', { class: 'actions' }, h('button', { type: 'button', id: 'add-stop', onclick: () => addStop(at) }, t('Add this spot to favourites'))),
-    goActions(at),
-    h('p', { class: 'soft small' }, `S2 L17 ${cellToken(parseKey(l17))}, L14 ${cellToken(parseKey(l14))}`),
+    foot(button('add-stop', `☆ ${t('Save this spot')}`, () => addStop(at)), directions(at)),
   ];
 }
 
@@ -641,103 +601,6 @@ const poiRow = (p: Poi, note?: string) =>
     h('span', { class: 'meta' }, [poiType(p), note].filter(Boolean).join(', ')),
   );
 
-const CAPTURE_KEY = 'poi-analyzer.capture';
-interface CaptureLog {
-  at: number;
-  script?: string;
-  total: number;
-  added: number;
-  removed: number;
-  inactive: number;
-}
-
-/** What the last capture brought and with which script, to spot problems at a glance. */
-function lastCapture(): HTMLElement[] {
-  let log: CaptureLog | undefined;
-  try {
-    log = JSON.parse(localStorage.getItem(CAPTURE_KEY) ?? 'null') ?? undefined;
-  } catch {
-    /* unreadable log: not shown */
-  }
-  if (!log) return [];
-  const when = new Date(log.at).toLocaleString(getLang(), { dateStyle: 'short', timeStyle: 'short' });
-  return [
-    h(
-      'div',
-      { class: 'fact', id: 'last-capture' },
-      h('strong', {}, t('Last capture: {when}', { when })),
-      h('p', {}, t('POIs received: {n}. New: {a}. Removed: {r}. Inactive in the game: {i}.', { n: log.total, a: log.added, r: log.removed, i: log.inactive })),
-      h('p', {}, log.script && !isOldScript(log.script) ? t('Script {v}, up to date.', { v: log.script }) : oldScript()),
-    ),
-  ];
-}
-
-const oldScript = () =>
-  t('It came from an old script, which cannot tell inactive stops apart. Install {v}, delete any other “POI Analyzer” in Tampermonkey, reload Wayfarer and capture again.', { v: SCRIPT_VERSION });
-
-function dataTab(): HTMLElement[] {
-  const file = h('input', { type: 'file', accept: '.json,.geojson,.csv,.txt', hidden: true, onchange: () => void importFile(file.files?.[0]) }) as HTMLInputElement;
-  return [
-    h('h2', {}, t('{n} POIs saved', { n: store.pois.size })),
-    h('p', { class: 'soft' }, t('{n} cells marked by hand and {m} L14 cells reviewed. Everything is stored only in this browser.', { n: store.occupied.size, m: store.reviewed.size })),
-    ...lastCapture(),
-    h('h3', {}, t('Bring them from Wayfarer')),
-    h(
-      'ol',
-      {},
-      h('li', {}, t('Install the extension '), link('https://www.tampermonkey.net/', 'Tampermonkey'), t('. On mobile it works with Firefox for Android.')),
-      h('li', {}, t('Install the '), link(new URL(`wayfarer.user.js?v=${SCRIPT_VERSION}`, location.href.split('#')[0]).href, t('capture script')), '.'),
-      h('li', {}, t('Open the '), h('a', { href: wayfarerHere(), onclick: openWayfarer }, t('Wayfarer map here')), t(' while signed in, and pan around the area zoomed in.')),
-      h('li', {}, t('POIs arrive here on their own as you move that map.')),
-    ),
-    h(
-      'p',
-      { class: 'soft small' },
-      t('The script reads what Wayfarer already shows you and saves the drafts you ask for. Your cookies never leave your browser. Even so, the Scopely terms forbid extracting its content and automating its site, and your account could be suspended.'),
-    ),
-    h('h3', {}, t('Backup and transfer')),
-    h('p', { class: 'soft' }, t('Export on your computer and import on your phone to take the data with you. GeoJSON and CSV with lat and lng columns also work.')),
-    h(
-      'div',
-      { class: 'actions' },
-      h('button', { type: 'button', onclick: () => file.click() }, t('Import file')),
-      h('button', { type: 'button', onclick: () => void exportFile() }, t('Export my data')),
-      h(
-        'button',
-        {
-          type: 'button',
-          onclick: () => {
-            if (confirm(t('Delete all your POIs, cells and marks from this browser?'))) store.clear();
-          },
-        },
-        t('Delete everything'),
-      ),
-    ),
-    file,
-  ];
-}
-
-/** Without `noopener`, so that the script can pass the POIs to this tab with no button to press. */
-function openWayfarer(e: Event): void {
-  if (window.open(wayfarerHere(), 'poi-analyzer-wayfarer')) e.preventDefault();
-}
-
-function wayfarerHere(): string {
-  const c = view.map.getCenter().wrap();
-  return `https://wayfarer.scopely.com/mapview?lat=${c.lat.toFixed(5)}&lng=${c.lng.toFixed(5)}&z=16`;
-}
-
-async function importFile(file: File | undefined): Promise<void> {
-  if (!file) return;
-  const data = parseFile(await file.text());
-  const n = data.pois.length + data.occupied.length + data.reviewed.length + Object.keys(data.marks).length;
-  if (!n) return flash(t('No POIs found in that file. It needs lat and lng coordinates.'));
-  store.import(data);
-  flash(t('{n} POIs imported.', { n: data.pois.length }));
-}
-
-const exportFile = () => saveFile(new File([JSON.stringify(store.snapshot())], 'poi-analyzer.json', { type: 'application/json' }));
-
 async function saveFile(file: File): Promise<void> {
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
     await navigator.share({ files: [file] }).catch(() => {});
@@ -748,10 +611,7 @@ async function saveFile(file: File): Promise<void> {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-// ---------- Fixed controls ----------
-
-const settingsPanel = $('settings');
-const openSettings = $('open-settings');
+// ---------- Menu ----------
 
 function applyTheme(): void {
   document.documentElement.dataset.theme = isDark(settings.theme) ? 'dark' : 'light';
@@ -767,7 +627,7 @@ function change(next: Partial<typeof settings>): void {
   }
   applyTheme();
   if (next.basemap || (next.theme && settings.basemap === 'auto')) view.setBasemap(settings);
-  renderSettings();
+  renderMenu();
 }
 
 function choices<K extends string>(id: string, names: Record<K, string>, current: K, pick: (k: K) => void): HTMLElement {
@@ -783,36 +643,111 @@ function choices<K extends string>(id: string, names: Record<K, string>, current
 const translated = <K extends string>(names: Record<K, string>) =>
   Object.fromEntries(Object.entries<string>(names).map(([k, v]) => [k, t(v)])) as Record<K, string>;
 
-function renderSettings(): void {
+const SHOW: { id: string; name: string; dot: HTMLElement; on: () => boolean; flip: () => void }[] = [
+  ...(['stop', 'gym', 'powerspot', 'wayspot'] as PoiType[]).map((k) => ({
+    id: k,
+    name: { stop: t('PokéStops'), gym: t('Gyms'), powerspot: t('Power Spots'), wayspot: t('Out of the game') }[k],
+    dot: h('span', { class: 'dot poi', style: `background:${POI_COLORS[k]}` }),
+    on: () => !hiddenPois.has(k),
+    flip: () => toggle(hiddenPois, k),
+  })),
+  ...(Object.keys(LEVELS) as Level[]).map((l) => ({
+    id: l,
+    name: { high: t('Good candidates'), medium: t('Possible candidates'), low: t('Doubtful candidates, up close'), no: t('Not eligible') }[l],
+    dot: h('span', { class: `dot ${l}` }),
+    on: () => filters.levels.has(l),
+    flip: () => toggle(filters.levels, l),
+  })),
+];
+
+/** Everything that is not looking at the map lives here, behind a single button. */
+function renderMenu(): void {
   const focused = document.activeElement?.id;
+  const opened = [...menu.querySelectorAll('details[open]')].map((d) => d.id);
+  const scroll = menu.scrollTop;
   const pickMap = (k: BasemapId) => {
     if (k === 'pnoa') flash(t('The aerial imagery comes from IGN and only covers Spain.'));
     change({ basemap: k });
   };
-  settingsPanel.replaceChildren(
-    h('h3', {}, t('Map')),
-    choices<BasemapId>('map', translated(BASEMAPS), settings.basemap, pickMap),
-    h('h3', {}, t('Mode')),
-    choices<Theme>('theme', translated(THEMES), settings.theme, (theme) => change({ theme })),
-    h('h3', {}, t('Language')),
-    choices<Lang>('lang', LANGS, settings.lang, (lang) => change({ lang })),
+  const go = (to: Tab, icon: string, name: string, n?: number) =>
+    h('button', { type: 'button', id: `tab-${to}`, onclick: () => show(to) }, h('span', { 'aria-hidden': 'true' }, icon), name, n ? h('span', { class: 'count' }, String(n)) : '');
+  const city = menu.querySelector<HTMLInputElement>('#city')?.value ?? '';
+  menu.replaceChildren(
+    h(
+      'form',
+      { id: 'search', role: 'search', onsubmit: search },
+      h('input', { id: 'city', type: 'search', name: 'q', value: city, placeholder: t('Search for a city or address'), 'aria-label': t('Search for a city or address'), autocomplete: 'off' }),
+      h('button', { type: 'submit' }, t('Search')),
+    ),
+    h(
+      'nav',
+      {},
+      go('favourites', '★', t('Favourites'), store.stops('pending').length),
+      go('candidates', '●', t('Candidates in this area')),
+      go('cells', '▦', t('Cells close to a gym')),
+      go('load', '⇩', t('Load POIs'), store.pois.size),
+    ),
+    h(
+      'details',
+      { id: 'menu-show' },
+      h('summary', {}, t('What the map shows')),
+      ...SHOW.map((o) =>
+        h(
+          'label',
+          { class: 'switch' },
+          o.dot,
+          h('span', {}, o.name),
+          h('input', {
+            id: `show-${o.id}`,
+            type: 'checkbox',
+            role: 'switch',
+            checked: o.on(),
+            onchange: () => {
+              o.flip();
+              settings.hide = SHOW.filter((x) => !x.on()).map((x) => x.id);
+              saveSettings(settings);
+            },
+          }),
+        ),
+      ),
+    ),
+    h('details', { id: 'menu-map' }, h('summary', {}, t('Map layer')), choices<BasemapId>('map', translated(BASEMAPS), settings.basemap, pickMap)),
+    h(
+      'details',
+      { id: 'menu-look' },
+      h('summary', {}, t('Appearance and language')),
+      choices<Theme>('theme', translated(THEMES), settings.theme, (theme) => change({ theme })),
+      choices<Lang>('lang', LANGS, settings.lang, (lang) => change({ lang })),
+    ),
   );
-  if (focused) document.getElementById(focused)?.focus();
+  for (const id of opened) document.getElementById(id)?.setAttribute('open', '');
+  menu.scrollTop = scroll;
+  if (focused && menu.querySelector(`#${CSS.escape(focused)}`)) document.getElementById(focused)?.focus();
 }
 
-function showSettings(on: boolean): void {
-  if (on) renderSettings();
-  settingsPanel.hidden = !on;
-  openSettings.setAttribute('aria-expanded', String(on));
+function showMenu(on: boolean, focus?: string): void {
+  if (on) renderMenu();
+  menu.hidden = !on;
+  $('scrim').hidden = !on;
+  menuButton.setAttribute('aria-expanded', String(on));
+  if (focus) menu.querySelector<HTMLElement>(focus)?.focus();
+  renderHint();
 }
-openSettings.addEventListener('click', () => showSettings(settingsPanel.hidden !== false));
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !settingsPanel.hidden) {
-    showSettings(false);
-    openSettings.focus();
-  }
+menuButton.addEventListener('click', () => showMenu(menu.hidden !== false));
+$('scrim').addEventListener('click', () => showMenu(false));
+$('retry').addEventListener('click', () => {
+  retries = 0;
+  places.retry(view.bounds);
 });
-$('map').addEventListener('pointerdown', () => showSettings(false));
+$('close').addEventListener('click', () => show(undefined));
+$('back').addEventListener('click', () => open(undefined));
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (!menu.hidden) {
+    showMenu(false);
+    menuButton.focus();
+  } else show(undefined);
+});
 
 onSystemTheme(() => {
   if (settings.theme === 'auto') change({ theme: 'auto' });
@@ -821,18 +756,19 @@ onSystemTheme(() => {
 /** The fixed texts of index.html are in English and are replaced on start. */
 function translatePage(): void {
   document.documentElement.lang = getLang();
-  openSettings.textContent = t('Layers');
-  $('show').setAttribute('aria-label', t('What the map shows'));
-  $('handle').setAttribute('aria-label', t('Expand or collapse the panel'));
-  $('map').setAttribute('aria-label', t('Map'));
-  const input = $('search').querySelector('input')!;
-  input.placeholder = t('Search for a city or address');
-  input.setAttribute('aria-label', input.placeholder);
-  $('search').querySelector('button')!.textContent = t('Search');
+  const label = (id: string, text: string) => $(id).setAttribute('aria-label', text);
+  label('open-menu', t('Menu'));
+  label('menu', t('Menu'));
+  label('map', t('Map'));
+  label('handle', t('Expand or collapse the panel'));
+  label('close', t('Close'));
+  label('back', t('Back'));
+  label('progress', t('Searching for candidates in this area.'));
+  $('retry').textContent = t('Load missing candidates');
 }
 translatePage();
 
-$('search').addEventListener('submit', async (e) => {
+async function search(e: Event): Promise<void> {
   e.preventDefault();
   const q = new FormData(e.currentTarget as HTMLFormElement).get('q')?.toString().trim();
   if (!q) return;
@@ -841,19 +777,20 @@ $('search').addEventListener('submit', async (e) => {
     const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=${getLang()}&q=${encodeURIComponent(q)}`;
     const [hit] = (await (await fetch(url)).json()) as { lat: string; lon: string }[];
     if (!hit) return flash(t('Place not found.'));
-    (document.activeElement as HTMLElement | null)?.blur();
+    show(undefined);
     view.map.jumpTo({ center: [Number(hit.lon), Number(hit.lat)], zoom: 15 });
   } catch {
     flash(t('Search is not responding. Try again in a moment.'));
   }
-});
+}
 
 const handle = $('handle');
-const SIZES = ['peek', 'half', 'full'] as const;
 let dragFrom: number | undefined;
-const resize = (step: number) => {
-  const i = SIZES.indexOf(panel.dataset.size as (typeof SIZES)[number]);
-  panel.dataset.size = SIZES[Math.min(2, Math.max(0, i + step))];
+/** Up expands the sheet; down shrinks it and then closes it. */
+const resize = (up: boolean) => {
+  if (up) panel.dataset.size = 'full';
+  else if (panel.dataset.size === 'full') panel.dataset.size = 'half';
+  else show(undefined);
 };
 handle.addEventListener('pointerdown', (e) => {
   dragFrom = e.clientY;
@@ -861,17 +798,18 @@ handle.addEventListener('pointerdown', (e) => {
 });
 handle.addEventListener('pointerup', (e) => {
   const d = e.clientY - (dragFrom ?? e.clientY);
-  if (Math.abs(d) > 20) resize(d < 0 ? 1 : -1);
-  else panel.dataset.size = panel.dataset.size === 'half' ? 'peek' : 'half';
+  if (Math.abs(d) > 20) resize(d < 0);
+  else panel.dataset.size = panel.dataset.size === 'half' ? 'full' : 'half';
 });
 handle.addEventListener('keydown', (e) => {
-  if (e.key === 'ArrowUp') resize(1);
-  if (e.key === 'ArrowDown') resize(-1);
+  if (e.key === 'ArrowUp') resize(true);
+  if (e.key === 'ArrowDown') resize(false);
 });
+// The map controls stay above the sheet, whatever its height.
+new ResizeObserver(() => document.documentElement.style.setProperty('--sheet', `${panel.hidden ? 0 : panel.offsetHeight}px`)).observe(panel);
 
 // First-time visitors start in their own area, wherever they live.
 if (firstVisit && !store.pois.size) {
-  flash(t('Search for your city or let the browser use your location.'));
   navigator.geolocation?.getCurrentPosition(
     (p) => {
       // If they have searched for another place in the meantime, the map is not moved.
@@ -892,8 +830,7 @@ async function receiveRoute(code: string): Promise<void> {
   history.replaceState(null, '', `#${rest.join('&')}`);
   if (!stops.length) return flash(t('That link does not contain readable favourites.'));
   store.receive(stops);
-  tab = 'favourites';
-  open(undefined);
+  show('favourites');
   view.goTo(stops[0], 15);
   flash(t('Favourites received: {n}.', { n: stops.length }));
 }
@@ -903,40 +840,6 @@ window.addEventListener('hashchange', () => {
   upgradeHash();
   const code = new URLSearchParams(location.hash.slice(1)).get('route');
   if (code !== null) void receiveRoute(code);
-});
-
-let session: CaptureLog | undefined;
-listenForCapture(({ pois, views, script }, live) => {
-  const { added, removed } = store.applyCapture(pois, reviewedCells(views));
-  const inactive = pois.filter((p) => isInactive(p)).length;
-  // Live, a batch arrives with every map movement: they add up to a single capture.
-  const prev = live ? session : undefined;
-  const log: CaptureLog = {
-    at: Date.now(),
-    script,
-    total: (prev?.total ?? 0) + pois.length,
-    added: (prev?.added ?? 0) + added,
-    removed: (prev?.removed ?? 0) + removed,
-    inactive: (prev?.inactive ?? 0) + inactive,
-  };
-  session = live ? log : undefined;
-  try {
-    localStorage.setItem(CAPTURE_KEY, JSON.stringify(log));
-  } catch {
-    /* no space left: the store already warns about saving */
-  }
-  if (live) {
-    flash(t('POIs arriving from Wayfarer: {n} new.', { n: log.added }));
-    // While you look at Wayfarer this map follows you; if it is in front of you, it does not move by itself.
-    const at = views.at(-1);
-    if (document.hidden && at) view.map.jumpTo({ center: [(at.west + at.east) / 2, (at.south + at.north) / 2], zoom: 15 });
-    return refresh();
-  }
-  tab = 'load';
-  open(undefined);
-  const got = t('Received {n} POIs from Wayfarer, {m} new.', { n: pois.length, m: added });
-  flash(removed ? `${got} ${t('Removed {n} that are gone.', { n: removed })}` : got);
-  if (pois[0]) view.map.jumpTo({ center: pois[0], zoom: 15 });
 });
 
 // Another tab of the app has saved changes: otherwise this one would show old data and overwrite them.

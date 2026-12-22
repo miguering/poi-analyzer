@@ -11,20 +11,19 @@
   </head>
   <body>
     <div id="map" aria-label="Map"></div>
-    <form id="search" role="search">
-      <input type="search" name="q" placeholder="Search for a city or address" aria-label="Search for a city or address" autocomplete="off" />
-      <button type="submit">Search</button>
-    </form>
-    <div id="tools">
-      <button id="open-settings" type="button" aria-expanded="false" aria-controls="settings">Layers</button>
-    </div>
-    <div id="show" class="chips" role="group"></div>
-    <div id="settings" hidden></div>
+    <div id="progress" role="progressbar" aria-label="Searching for candidates in this area." hidden></div>
+    <button id="open-menu" type="button" aria-label="Menu" aria-expanded="false" aria-controls="menu"><span aria-hidden="true">☰</span></button>
     <div id="notice" role="status" hidden></div>
-    <aside id="panel" data-size="half">
+    <button id="retry" type="button" hidden>Load missing candidates</button>
+    <div id="hint" hidden></div>
+    <aside id="panel" data-size="half" hidden>
       <button id="handle" type="button" aria-label="Expand or collapse the panel"></button>
+      <button id="back" type="button" aria-label="Back" hidden><span aria-hidden="true">←</span></button>
+      <button id="close" type="button" aria-label="Close"><span aria-hidden="true">✕</span></button>
       <div id="content"></div>
     </aside>
+    <div id="scrim" hidden></div>
+    <aside id="menu" aria-label="Menu" hidden></aside>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

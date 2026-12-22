@@ -39,6 +39,8 @@ export interface Snapshot {
 /** Only stops and gyms use up an L17 cell; everything else coexists with them. */
 export const occupies = (p: Poi) => !p.absent && (p.type === 'stop' || p.type === 'gym');
 
+/** A stop or gym that Wayfarer knows about but the game does not show. */
+export const isInactive = (p: Poi) => p.type === 'wayspot' && /(STOP|GYM) INACTIVE/.test(p.game ?? '');
 export const isManual = (p: Poi) => p.id.startsWith('manual-');
 
 export const KEY = 'poi-analyzer.data';
