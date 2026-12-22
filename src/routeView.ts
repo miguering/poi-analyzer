@@ -69,7 +69,7 @@ export function createRouteView(ctx: RouteContext) {
   async function sort(): Promise<void> {
     const me = await here();
     store.reorder(sortRoute(store.stops('pendiente'), me ?? ctx.center()));
-    flash(me ? t('Ruta ordenada desde donde estás.') : t('Sin tu ubicación, la ruta se ordena desde el centro del mapa.'));
+    flash(me ? t('Favoritos ordenados desde donde estás.') : t('Sin tu ubicación, se ordenan desde el centro del mapa.'));
   }
 
   async function share(): Promise<void> {
@@ -112,38 +112,39 @@ export function createRouteView(ctx: RouteContext) {
       : [];
     if (!stops.length) {
       return [
-        h('h2', {}, t('Tu ruta está vacía')),
-        h('p', { class: 'soft' }, t('Abre un candidato y pulsa «Quiero ir». También puedes tocar cualquier punto del mapa y añadirlo.')),
+        h('h2', {}, t('Aún no tienes favoritos')),
+        h('p', {}, t('Guarda aquí los sitios que quieres visitar para hacerles la foto. Luego podrás ordenarlos por cercanía, abrir el recorrido en Google Maps y pasarlos al móvil.')),
+        h('p', { class: 'soft' }, t('Para añadir uno, abre un candidato y pulsa «Favorito», o toca cualquier punto del mapa.')),
         ...proposed,
       ];
     }
     if (shared && shared.route !== JSON.stringify(stops)) shared = undefined;
     return [
-      h('h2', {}, stops.length === 1 ? t('1 punto por visitar') : t('{n} puntos por visitar', { n: stops.length })),
-      ...(stops.length > 1 ? [h('p', { class: 'soft' }, t('{d} en línea recta', { d: km(length(stops)) }))] : []),
+      h('h2', {}, stops.length === 1 ? t('1 favorito por visitar') : t('{n} favoritos por visitar', { n: stops.length })),
+      ...(stops.length > 1 ? [h('p', { class: 'soft' }, t('Recorrido en este orden: {d} en línea recta', { d: km(length(stops)) }))] : []),
       h(
         'div',
         { class: 'actions' },
         Object.assign(link(googleRouteUrl(stops), t('Abrir en Google Maps')), { className: 'main' }),
-        stops.length > 1 && button('sort', t('Ordenar desde aquí'), () => void sort()),
+        stops.length > 1 && button('sort', t('Ordenar por cercanía'), () => void sort()),
       ),
       ...(stops.length > GOOGLE_MAX ? [h('p', { class: 'soft small' }, t('Google Maps abre solo los {n} primeros puntos.', { n: GOOGLE_MAX }))] : []),
       h('ul', { class: 'list numbered' }, ...stops.map(row)),
       ...proposed,
-      h('h3', {}, t('Llévatela')),
+      h('h3', {}, t('Llévatelos')),
       h(
         'div',
         { class: 'actions' },
         button('share', t('Pasar al móvil'), () => void share()),
         button('kml', t('Archivo para My Maps'), () =>
-          void ctx.saveFile(new File([toKml(stops, t('Ruta de Wayfarer'))], 'ruta-wayfarer.kml', { type: 'application/vnd.google-earth.kml+xml' })),
+          void ctx.saveFile(new File([toKml(stops, t('Favoritos de Wayfarer'))], 'favoritos-wayfarer.kml', { type: 'application/vnd.google-earth.kml+xml' })),
         ),
       ),
       ...(shared
         ? [
             shared.qr
-              ? h('img', { class: 'qr', src: shared.qr, alt: t('Código QR con el enlace de tu ruta') })
-              : h('p', {}, t('La ruta es larga para un código QR. Copia el enlace y ábrelo en el móvil.')),
+              ? h('img', { class: 'qr', src: shared.qr, alt: t('Código QR con el enlace de tus favoritos') })
+              : h('p', {}, t('Son demasiados favoritos para un código QR. Copia el enlace y ábrelo en el móvil.')),
             h('div', { class: 'actions' }, button('copy-link', t('Copiar enlace'), () => copied(shared!.url, t('Enlace copiado.')))),
           ]
         : []),
@@ -182,7 +183,7 @@ export function createRouteView(ctx: RouteContext) {
     const submit = link(SUBMIT, t('Copiar título y abrir Wayfarer'));
     submit.addEventListener('click', () => copied(title(), t('Título copiado.')));
     return [
-      h('button', { type: 'button', class: 'back', onclick: () => ctx.open(undefined) }, t('← Volver a la ruta')),
+      h('button', { type: 'button', class: 'back', onclick: () => ctx.open(undefined) }, t('← Volver a favoritos')),
       name,
       h('div', { class: 'actions' }, Object.assign(link(directionsUrl(s), t('Cómo llegar')), { className: 'main' })),
       ctx.outcome(s),
@@ -209,7 +210,7 @@ export function createRouteView(ctx: RouteContext) {
                 saving ? t('Guardando borrador…') : t('Crear borrador en Wayfarer'),
               ),
             ),
-            h('p', { class: 'soft small' }, t('Necesita el script de la pestaña «Mis POIs» y tu sesión de Wayfarer. Las condiciones de Scopely prohíben automatizar su web y podrían suspender tu cuenta.')),
+            h('p', { class: 'soft small' }, t('Necesita el script de la pestaña «Cargar POIs» y tu sesión de Wayfarer. Las condiciones de Scopely prohíben automatizar su web y podrían suspender tu cuenta.')),
           ]),
       h(
         'details',
@@ -229,7 +230,7 @@ export function createRouteView(ctx: RouteContext) {
         { class: 'actions' },
         button('stop-draft', t('Borrador guardado'), () => store.updateStop(s.id, { draft: !s.draft }), { 'aria-pressed': String(!!s.draft) }),
         button('stop-done', t('Ya propuesto'), () => store.setMark(s.id, proposed ? 'pendiente' : 'propuesto'), { 'aria-pressed': String(proposed) }),
-        button('stop-remove', t('Quitar de la ruta'), () => {
+        button('stop-remove', t('Quitar de favoritos'), () => {
           store.setMark(s.id, undefined);
           ctx.open(undefined);
         }),

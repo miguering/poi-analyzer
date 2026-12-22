@@ -6,6 +6,10 @@ export interface Poi extends LatLng {
   id: string;
   title: string;
   type: PoiType;
+  /** Lo que Wayfarer dice de él en Pokémon GO, tal cual, para revisar recuentos. */
+  game?: string;
+  /** El usuario ha comprobado que no sale en el juego: se guarda, pero no cuenta. */
+  absent?: boolean;
 }
 export type Mark = 'pendiente' | 'propuesto' | 'descartado';
 
@@ -16,7 +20,7 @@ export const POI_TYPES: Record<PoiType, string> = {
   wayspot: 'Wayspot fuera de Pokémon GO',
 };
 export const MARKS: Record<Mark, string> = {
-  pendiente: 'Quiero ir',
+  pendiente: 'Favorito',
   propuesto: 'Ya propuesto',
   descartado: 'Descartar',
 };
@@ -27,12 +31,14 @@ export interface Snapshot {
   occupied: string[];
   reviewed: string[];
   marks: Record<string, Mark>;
-  /** Sitios marcados «Quiero ir» o «Ya propuesto», en el orden de visita. */
+  /** Sitios marcados «Favorito» o «Ya propuesto», en el orden de visita. */
   route: Stop[];
 }
 
 /** Solo paradas y gimnasios gastan celda L17; el resto convive con ellos. */
-export const occupies = (p: Poi) => p.type === 'stop' || p.type === 'gym';
+export const occupies = (p: Poi) => !p.absent && (p.type === 'stop' || p.type === 'gym');
+
+export const isManual = (p: Poi) => p.id.startsWith('manual-');
 
 const KEY = 'poi-analyzer.datos';
 export const l17Of = (p: LatLng) => cellKey(cellAt(p, 17));
@@ -89,10 +95,40 @@ export class Store {
 
   addPois(pois: Poi[], reviewed: string[] = []): number {
     const before = this.pois.size;
-    for (const p of pois) this.pois.set(p.id, p);
+    for (const p of pois) this.put(p);
     for (const k of reviewed) this.reviewed.add(k);
     this.commit();
     return this.pois.size - before;
+  }
+  /**
+   * Wayfarer manda en las celdas L14 que la captura ha visto enteras: ahí se
+   * quitan los POIs que ya no aparecen y las marcas a mano que los suplían.
+   * Los POIs añadidos a mano se respetan.
+   */
+  applyCapture(pois: Poi[], reviewed: string[]): { added: number; removed: number } {
+    const fresh = new Set(pois.map((p) => p.id));
+    const seen = new Set(reviewed);
+    let removed = 0;
+    for (const p of this.pois.values()) {
+      if (fresh.has(p.id) || isManual(p) || !seen.has(l14Of(l17Of(p)))) continue;
+      this.pois.delete(p.id);
+      removed++;
+    }
+    for (const l17 of this.occupied) if (seen.has(l14Of(l17))) this.occupied.delete(l17);
+    return { added: this.addPois(pois, reviewed), removed };
+  }
+  /** Todo lo que suma en una L14: sus paradas y gimnasios, y las celdas marcadas a mano. */
+  counted(l14: string): { pois: Poi[]; byHand: string[] } {
+    return {
+      pois: [...this.pois.values()].filter((p) => occupies(p) && l14Of(l17Of(p)) === l14),
+      byHand: [...this.occupied].filter((k) => l14Of(k) === l14 && !this.poisIn(k).some(occupies)),
+    };
+  }
+  toggleAbsent(id: string): void {
+    const p = this.pois.get(id);
+    if (!p) return;
+    this.pois.set(id, { ...p, absent: !p.absent });
+    this.commit();
   }
   removePoi(id: string): void {
     this.pois.delete(id);
@@ -169,7 +205,7 @@ export class Store {
   }
 
   private merge(s: Snapshot): void {
-    for (const p of s.pois ?? []) this.pois.set(p.id, p);
+    for (const p of s.pois ?? []) this.put(p);
     for (const k of s.occupied ?? []) this.occupied.add(k);
     for (const k of s.reviewed ?? []) this.reviewed.add(k);
     for (const [id, m] of Object.entries(s.marks ?? {})) this.marks.set(id, m);
@@ -179,6 +215,11 @@ export class Store {
     }
   }
 
+  /** Volver a importar un POI no borra lo que el usuario comprobó en el juego. */
+  private put(p: Poi): void {
+    const absent = p.absent ?? this.pois.get(p.id)?.absent;
+    this.pois.set(p.id, absent === undefined ? p : { ...p, absent });
+  }
   private inRoute(s: Stop): boolean {
     const mark = this.marks.get(s.id);
     return mark === 'pendiente' || mark === 'propuesto';

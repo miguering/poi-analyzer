@@ -12,7 +12,7 @@ import { decodeRoute, type Stop } from './route';
 import { createRouteView } from './routeView';
 import { gymsFor, POWERSPOT_MIN_M, toNextGym } from './rules';
 import { cellCenter, cellKey, cellToken, cover, parseKey, type LatLng } from './s2';
-import { l14Of, l17Of, MARKS, occupies, POI_TYPES, Store, type Mark, type Poi, type PoiType } from './store';
+import { isManual, l14Of, l17Of, MARKS, occupies, POI_TYPES, Store, type Mark, type Poi, type PoiType } from './store';
 
 type Tab = 'candidatos' | 'celdas' | 'ruta' | 'datos';
 type Detail = { kind: 'candidate' | 'poi' | 'stop'; id: string } | { kind: 'cell'; l17: string; at: LatLng };
@@ -203,7 +203,7 @@ function render(): void {
 }
 
 function tabs(): HTMLElement {
-  const names: Record<Tab, string> = { candidatos: t('Candidatos'), celdas: t('Celdas'), ruta: t('Ruta'), datos: t('Mis POIs') };
+  const names: Record<Tab, string> = { candidatos: t('Candidatos'), celdas: t('Celdas'), ruta: t('Favoritos'), datos: t('Cargar POIs') };
   return h(
     'div',
     { class: 'tabs', role: 'tablist' },
@@ -469,16 +469,22 @@ function candidateDetail(c: Candidate): HTMLElement[] {
   ];
 }
 
+const poiType = (p: Poi) => (p.absent ? `${t(POI_TYPES[p.type])}, ${t('no está en el juego')}` : t(POI_TYPES[p.type]));
+
 function poiDetail(p: Poi): HTMLElement[] {
   return [
     back(),
     h('h2', {}, p.title),
-    h('p', { class: 'soft' }, t(POI_TYPES[p.type])),
+    h('p', { class: 'soft' }, poiType(p)),
+    ...(p.game ? [h('p', { class: 'soft small' }, t('Dato de Wayfarer: {game}', { game: p.game }))] : []),
     goActions(p),
     h(
       'div',
       { class: 'actions' },
       h('button', { type: 'button', onclick: () => open({ kind: 'cell', l17: l17Of(p), at: p }, false) }, t('Ver su celda')),
+      ...(p.type === 'stop' || p.type === 'gym'
+        ? [h('button', { type: 'button', id: 'absent', 'aria-pressed': String(!!p.absent), onclick: () => store.toggleAbsent(p.id) }, t('No está en el juego'))]
+        : []),
       h(
         'button',
         {
@@ -488,7 +494,7 @@ function poiDetail(p: Poi): HTMLElement[] {
             open(undefined);
           },
         },
-        t('Quitar de mis POIs'),
+        t('Quitar este POI'),
       ),
     ),
   ];
@@ -520,6 +526,7 @@ function cellDetail(l17: string, at: LatLng): HTMLElement[] {
         reviewed ? t('Revisada') : t('Marcar L14 como revisada'),
       ),
     ),
+    ...(n ? [countedList(l14)] : []),
     h('h3', {}, t('Celda L17 seleccionada')),
     outcome(at, l17),
     ...(locked
@@ -546,10 +553,49 @@ function cellDetail(l17: string, at: LatLng): HTMLElement[] {
         ...(Object.keys(POI_TYPES) as PoiType[]).map((k) => h('button', { type: 'button', onclick: () => add(k) }, t(POI_TYPES[k]))),
       ),
     ),
-    h('div', { class: 'actions' }, h('button', { type: 'button', id: 'add-stop', onclick: () => addStop(at) }, t('Añadir este punto a la ruta'))),
+    h('div', { class: 'actions' }, h('button', { type: 'button', id: 'add-stop', onclick: () => addStop(at) }, t('Añadir este punto a favoritos'))),
     goActions(at),
     h('p', { class: 'soft small' }, `S2 L17 ${cellToken(parseKey(l17))}, L14 ${cellToken(parseKey(l14))}`),
   ];
+}
+
+/** Qué suma en la celda, uno a uno, para poder localizar el que sobre. */
+function countedList(l14: string): HTMLElement {
+  const { pois, byHand } = store.counted(l14);
+  const gyms = pois.filter((p) => p.type === 'gym').length;
+  const parts = [t('poképaradas: {n}', { n: pois.length - gyms }), t('gimnasios: {n}', { n: gyms })];
+  if (byHand.length) parts.push(t('marcadas a mano: {n}', { n: byHand.length }));
+  const perCell = new Map<string, number>();
+  for (const p of pois) perCell.set(l17Of(p), (perCell.get(l17Of(p)) ?? 0) + 1);
+  // Primero lo que más probablemente sobre: lo puesto a mano y lo que comparte celda.
+  const doubt = (p: Poi) => Number(isManual(p)) * 2 + Number(perCell.get(l17Of(p))! > 1);
+  const sorted = [...pois].sort((a, b) => doubt(b) - doubt(a) || a.title.localeCompare(b.title, getLang()));
+  return h(
+    'details',
+    { id: 'counted' },
+    h('summary', {}, t('Qué se cuenta ({parts})', { parts: parts.join(', ') })),
+    h(
+      'ul',
+      { class: 'list' },
+      ...byHand.map((k) => {
+        const at = cellCenter(parseKey(k));
+        return h(
+          'li',
+          {},
+          h(
+            'button',
+            { type: 'button', onclick: () => { view.goTo(at); open({ kind: 'cell', l17: k, at }, false); } },
+            h('span', {}, '▢'),
+            h('span', { class: 'name' }, t('Celda marcada a mano')),
+            h('span', { class: 'meta' }, t('Suma 1 sin ningún POI de Wayfarer')),
+          ),
+        );
+      }),
+      ...sorted.map((p) =>
+        h('li', {}, poiRow(p, isManual(p) ? t('añadido a mano') : perCell.get(l17Of(p))! > 1 ? t('comparte celda L17') : undefined)),
+      ),
+    ),
+  );
 }
 
 function addStop(at: LatLng): void {
@@ -558,13 +604,13 @@ function addStop(at: LatLng): void {
   open({ kind: 'stop', id: stop.id }, false);
 }
 
-const poiRow = (p: Poi) =>
+const poiRow = (p: Poi, note?: string) =>
   h(
     'button',
     { type: 'button', onclick: () => open({ kind: 'poi', id: p.id }) },
     h('span', {}, '◆'),
     h('span', { class: 'name' }, p.title),
-    h('span', { class: 'meta' }, t(POI_TYPES[p.type])),
+    h('span', { class: 'meta' }, [poiType(p), note].filter(Boolean).join(', ')),
   );
 
 function dataTab(): HTMLElement[] {
@@ -770,12 +816,12 @@ async function receiveRoute(code: string): Promise<void> {
   // Fuera de la dirección, para que recargar no vuelva a añadir lo que quites.
   const rest = location.hash.slice(1).split('&').filter((p) => !p.startsWith('ruta='));
   history.replaceState(null, '', `#${rest.join('&')}`);
-  if (!stops.length) return flash(t('Ese enlace no trae ninguna ruta que se pueda leer.'));
+  if (!stops.length) return flash(t('Ese enlace no trae favoritos que se puedan leer.'));
   store.receive(stops);
   tab = 'ruta';
   open(undefined);
   view.goTo(stops[0], 15);
-  flash(t('Ruta recibida: {n} puntos.', { n: stops.length }));
+  flash(t('Favoritos recibidos: {n}.', { n: stops.length }));
 }
 if (incoming !== null) void receiveRoute(incoming);
 // Con la app ya abierta, el enlace solo cambia la dirección y no recarga la página.
@@ -785,10 +831,11 @@ window.addEventListener('hashchange', () => {
 });
 
 listenForCapture(({ pois, views }) => {
-  const added = store.addPois(pois, reviewedCells(views));
+  const { added, removed } = store.applyCapture(pois, reviewedCells(views));
   tab = 'datos';
   open(undefined);
-  flash(t('Recibidos {n} POIs de Wayfarer, {m} nuevos.', { n: pois.length, m: added }));
+  const got = t('Recibidos {n} POIs de Wayfarer, {m} nuevos.', { n: pois.length, m: added });
+  flash(removed ? `${got} ${t('Quitados {n} que ya no están.', { n: removed })}` : got);
   if (pois[0]) view.map.jumpTo({ center: pois[0], zoom: 15 });
 });
 

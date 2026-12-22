@@ -52,6 +52,41 @@ describe('almacén', () => {
     expect(s.count(L14)).toBe(2);
   });
 
+  it('una captura corrige lo que ya no está, solo donde ha mirado', () => {
+    const s = new Store(memory());
+    const far = { ...poi(0, 'stop', 'lejos'), lat: 40 };
+    s.addPois([poi(0, 'stop', 'sigue'), poi(1, 'stop', 'borrada'), poi(2, 'stop', 'manual-1'), far]);
+    s.toggleOccupied(l17Of(inCell(5)));
+    expect(s.count(L14)).toBe(4);
+    expect(s.applyCapture([poi(0, 'gym', 'sigue')], [L14])).toEqual({ added: 0, removed: 1 });
+    expect([...s.pois.keys()]).toEqual(['sigue', 'manual-1', 'lejos']);
+    expect(s.count(L14)).toBe(2);
+    expect(s.applyCapture([], [])).toEqual({ added: 0, removed: 0 });
+    expect(s.pois.size).toBe(3);
+  });
+
+  it('lo marcado como fuera del juego no cuenta, y volver a importar lo respeta', () => {
+    const m = memory();
+    const s = new Store(m);
+    s.addPois([poi(0, 'stop', 'a'), poi(0, 'stop', 'b')]);
+    s.toggleAbsent('b');
+    expect(s.count(L14)).toBe(1);
+    s.applyCapture([poi(0, 'stop', 'a'), poi(0, 'stop', 'b')], [L14]);
+    expect(s.count(L14)).toBe(1);
+    expect(new Store(m).count(L14)).toBe(1);
+    s.toggleAbsent('b');
+    expect(s.count(L14)).toBe(2);
+  });
+
+  it('el desglose de una celda suma lo mismo que su recuento', () => {
+    const s = new Store(memory());
+    s.addPois([poi(0), poi(0, 'gym'), poi(1, 'powerspot'), poi(3, 'wayspot')]);
+    s.toggleOccupied(l17Of(inCell(1)));
+    s.toggleOccupied(l17Of(inCell(0)));
+    const { pois, byHand } = s.counted(L14);
+    expect([pois.length, byHand.length, s.count(L14)]).toEqual([2, 1, 3]);
+  });
+
   it('recupera lo guardado y reimporta su propia copia', () => {
     const disk = memory();
     const s = new Store(disk);

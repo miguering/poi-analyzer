@@ -24,7 +24,10 @@ function toPoi(o: Record<string, unknown>, lat: number, lng: number): Poi | unde
   if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) return undefined;
   const id = o.id ?? o.guid ?? o.poiId ?? `${lat.toFixed(6)},${lng.toFixed(6)}`;
   const title = o.title ?? o.name ?? o.nombre ?? o.titulo ?? 'Sin nombre';
-  return { id: String(id), title: String(title).slice(0, 200), lat, lng, type: typeFrom(o.type ?? o.tipo) };
+  const poi: Poi = { id: String(id), title: String(title).slice(0, 200), lat, lng, type: typeFrom(o.type ?? o.tipo) };
+  if (typeof o.game === 'string') poi.game = o.game.slice(0, 200);
+  if (typeof o.absent === 'boolean') poi.absent = o.absent;
+  return poi;
 }
 
 function fromObject(v: unknown): Poi | undefined {

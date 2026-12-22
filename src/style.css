@@ -165,7 +165,8 @@ a { color: inherit; }
   #handle { display: block; flex: none; height: 24px; border: 0; background: none; touch-action: none; }
   #handle::after { content: ''; display: block; width: 44px; height: 5px; margin: auto; border-radius: 3px; background: var(--line); }
   #content { padding-bottom: calc(28px + env(safe-area-inset-bottom)); }
-  .tabs { padding-top: 0; }
+  .tabs { padding-top: 0; gap: 12px; overflow-x: auto; }
+  .tabs button { flex: none; }
   #map .maplibregl-ctrl-bottom-right { bottom: 46dvh; }
   body:has(#panel[data-size='peek']) #map .maplibregl-ctrl-bottom-right { bottom: 86px; }
   .chips.scroll { flex-wrap: nowrap; overflow-x: auto; margin-right: -18px; padding-right: 18px; }

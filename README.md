@@ -34,9 +34,9 @@ Una celda L14 solo se da por revisada si se ha visto entera y de cerca en Wayfar
 
 También se pueden marcar celdas a mano o importar JSON, GeoJSON y CSV.
 
-## Ruta y borradores
+## Favoritos y borradores
 
-Los candidatos marcados «Quiero ir» forman una ruta que se puede ordenar, abrir en Google Maps, pasar al móvil por enlace o QR y exportar en KML para My Maps. El enlace lleva la ruta tras la almohadilla, que no llega a ningún servidor.
+Los candidatos marcados «Favorito» forman una ruta que se puede ordenar, abrir en Google Maps, pasar al móvil por enlace o QR y exportar en KML para My Maps. El enlace lleva la ruta tras la almohadilla, que no llega a ningún servidor.
 
 Desde cada punto se puede guardar un borrador en Wayfarer. La app se lo pide al mismo script, que hace dos peticiones a Wayfarer con la sesión del usuario: crear y guardar. Va un clic por borrador y nunca envía la propuesta. El script lee la cookie `XSRF-TOKEN` y solo se la devuelve a Wayfarer. Si Wayfarer pide un captcha, se detiene. Las condiciones de Scopely prohíben automatizar su web y podrían suspender la cuenta. La interfaz de borradores no es pública y puede cambiar sin aviso.
 

@@ -1,9 +1,11 @@
 // ==UserScript==
 // @name         POI Analyzer para Wayfarer
 // @namespace    poi-analyzer
-// @version      0.2.0
+// @version      0.3.0
 // @description  Envía a POI Analyzer los Wayspots que ya ha cargado tu mapa y guarda como borrador los candidatos que elijas.
 // @match        https://wayfarer.scopely.com/*
+// @updateURL    https://miguering.github.io/poi-analyzer/wayfarer.user.js
+// @downloadURL  https://miguering.github.io/poi-analyzer/wayfarer.user.js
 // @run-at       document-start
 // @grant        none
 // ==/UserScript==
@@ -28,13 +30,18 @@
   const views = [];
   let button;
 
-  const typeOf = (gmo) => {
-    const entities = (gmo || [])
+  const inGame = (gmo) =>
+    (gmo || [])
       .filter((g) => String(g.gameBrand).toUpperCase() === 'HOLOHOLO')
-      .map((g) => String(g.entity).toUpperCase());
-    if (entities.some((e) => e.includes('GYM'))) return 'gym';
-    if (entities.some((e) => e.includes('STOP'))) return 'stop';
-    if (entities.some((e) => e.includes('POWER'))) return 'powerspot';
+      .map((g) => ({ entity: String(g.entity).toUpperCase(), status: String(g.status ?? '').trim().toUpperCase() }));
+
+  // Una parada o un gimnasio inactivos no salen en el juego, así que no cuentan como tales.
+  // Los nodos energéticos sí: rotan, y estar inactivo es parte de su ciclo.
+  const typeOf = (games) => {
+    const live = games.filter((g) => g.status !== 'INACTIVE').map((g) => g.entity);
+    if (live.some((e) => e.includes('GYM'))) return 'gym';
+    if (live.some((e) => e.includes('STOP'))) return 'stop';
+    if (games.some((g) => g.entity.includes('POWER'))) return 'powerspot';
     return 'wayspot';
   };
 
@@ -53,7 +60,8 @@
           title: p.title || 'Sin nombre',
           lat: p.latE6 / 1e6,
           lng: p.lngE6 / 1e6,
-          type: typeOf(p.gmo),
+          type: typeOf(inGame(p.gmo)),
+          game: inGame(p.gmo).map((g) => `${g.entity} ${g.status}`.trim()).join(', '),
         });
       }
       const [north, east] = pair(u.searchParams.get('ne'));

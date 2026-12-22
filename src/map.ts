@@ -243,7 +243,7 @@ export class MapView {
   drawPois(pois: Poi[]): void {
     this.set(
       'pois',
-      pois.map((p) => point(p, { id: p.id, title: p.title, type: p.type })),
+      pois.map((p) => point(p, { id: p.id, title: p.title, type: p.absent ? 'wayspot' : p.type })),
     );
   }
 
