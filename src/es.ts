@@ -394,8 +394,11 @@ export const es: Record<string, string> = {
   'Wait for the previous draft to finish.': 'Espera a que termine el borrador anterior.',
   'The browser blocked the Wayfarer tab. Allow pop-ups for this site.':
     'El navegador ha bloqueado la pestaña de Wayfarer. Permite las ventanas emergentes de esta web.',
-  'Wayfarer needs your location to save the draft. Turn it on and try again.':
-    'Wayfarer necesita tu ubicación para guardar el borrador. Actívala y prueba otra vez.',
+  'The browser cannot get your location and Wayfarer did not accept the draft without it. Check that location is turned on for this device and the browser, and try again.':
+    'El navegador no consigue tu ubicación y Wayfarer no ha aceptado el borrador sin ella. Comprueba que está activada en el dispositivo y en el navegador, y prueba otra vez.',
+  'The draft was not saved': 'No se ha guardado el borrador',
+  'Draft saved, but Wayfarer has not recorded that you are nearby. To submit it you will have to be within 10 km.':
+    'Borrador guardado, pero Wayfarer no ha registrado que estés cerca. Para enviarlo tendrás que estar a menos de 10 km.',
   'Sign in to Wayfarer and try again.': 'Inicia sesión en Wayfarer y prueba otra vez.',
   'Wayfarer is asking for a check. Complete it on their site and try again.':
     'Wayfarer pide una comprobación. Hazla en su web y prueba otra vez.',

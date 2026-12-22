@@ -1,6 +1,7 @@
 import { h, link } from './dom';
-import { Drafter, type DraftResult } from './drafts';
+import { Drafter, type DraftOutcome, type DraftResult } from './drafts';
 import { t } from './i18n';
+import { locate, warmLocation } from './location';
 import { directionsUrl, encodeRoute, GOOGLE_MAX, googleRouteUrl, length, sortRoute, toKml, type Stop } from './route';
 import type { LatLng } from './s2';
 import type { Store } from './store';
@@ -33,17 +34,6 @@ function copy(text: string): boolean {
 
 const km = (m: number) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
 
-function here(): Promise<LatLng | undefined> {
-  return new Promise((done) => {
-    if (!navigator.geolocation) return done(undefined);
-    navigator.geolocation.getCurrentPosition(
-      (p) => done({ lat: p.coords.latitude, lng: p.coords.longitude }),
-      () => done(undefined),
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 30_000 },
-    );
-  });
-}
-
 export function createRouteView(ctx: RouteContext) {
   const { store, flash } = ctx;
   let shared: { route: string; url: string; qr?: string } | undefined;
@@ -52,14 +42,18 @@ export function createRouteView(ctx: RouteContext) {
     silent: t('Wayfarer is not responding. Check that you have the latest version of the script and are signed in. Before trying again, see whether the draft is already there.'),
     busy: t('Wait for the previous draft to finish.'),
     blocked: t('The browser blocked the Wayfarer tab. Allow pop-ups for this site.'),
-    location: t('Wayfarer needs your location to save the draft. Turn it on and try again.'),
+    location: t('The browser cannot get your location and Wayfarer did not accept the draft without it. Check that location is turned on for this device and the browser, and try again.'),
     login: t('Sign in to Wayfarer and try again.'),
     captcha: t('Wayfarer is asking for a check. Complete it on their site and try again.'),
     failed: t('Wayfarer did not save the draft. Try again in a moment.'),
   };
-  const drafter = new Drafter((id, result) => {
-    if (result === 'ok') store.updateStop(id, { draft: true });
-    flash(RESULTS[result]);
+  // It stays on screen until the next attempt: a notice that fades is missed while in the other tab.
+  let problem: ({ id: string } & DraftOutcome) | undefined;
+  const drafter = new Drafter((id, outcome) => {
+    const saved = outcome.result === 'ok';
+    problem = saved || outcome.result === 'busy' ? undefined : { id, ...outcome };
+    if (saved) store.updateStop(id, { draft: true });
+    flash(saved && outcome.attested === false ? t('Draft saved, but Wayfarer has not recorded that you are nearby. To submit it you will have to be within 10 km.') : RESULTS[outcome.result]);
     ctx.render();
   });
   const button = (id: string, text: string, onclick: () => void, extra: Record<string, string> = {}) =>
@@ -67,7 +61,7 @@ export function createRouteView(ctx: RouteContext) {
   const copied = (text: string, ok: string) => flash(copy(text) ? ok : t('The browser won\'t allow copying. Press and hold the text to copy it.'));
 
   async function sort(): Promise<void> {
-    const me = await here();
+    const me = await locate();
     store.reorder(sortRoute(store.stops('pending'), me ?? ctx.center()));
     flash(me ? t('Favourites sorted from where you are.') : t('Without your location, they are sorted from the centre of the map.'));
   }
@@ -180,6 +174,7 @@ export function createRouteView(ctx: RouteContext) {
     const title = () => name.value.trim() || s.title;
     const stop = () => store.route.find((x) => x.id === s.id) ?? s;
     const saving = drafter.saving === s.id;
+    if (!s.draft) void warmLocation();
     const submit = link(SUBMIT, t('Copy title and open Wayfarer'));
     submit.addEventListener('click', () => copied(title(), t('Title copied.')));
     return [
@@ -203,13 +198,17 @@ export function createRouteView(ctx: RouteContext) {
                   class: 'main',
                   disabled: saving,
                   onclick: () => {
-                    void drafter.create({ ...stop(), title: title() }, here);
+                    problem = undefined;
+                    void drafter.create({ ...stop(), title: title() });
                     ctx.render();
                   },
                 },
                 saving ? t('Saving draft…') : t('Create draft in Wayfarer'),
               ),
             ),
+            ...(problem?.id === s.id
+              ? [h('div', { class: 'fact', id: 'draft-problem' }, h('strong', {}, t('The draft was not saved')), h('p', {}, RESULTS[problem.result]), h('p', { class: 'small soft' }, problem.detail))]
+              : []),
             h('p', { class: 'soft small' }, t('Needs the script from the “Load POIs” tab and your Wayfarer session. The Scopely terms forbid automating its site, and your account could be suspended.')),
           ]),
       h(
