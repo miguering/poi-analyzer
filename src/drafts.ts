@@ -36,7 +36,7 @@ export class Drafter {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private script = '';
 
-  constructor(private readonly onResult: (id: string, outcome: DraftOutcome) => void) {
+  constructor(private readonly onResult: (stop: Stop, outcome: DraftOutcome) => void) {
     window.addEventListener('message', (e) => {
       if (e.origin !== WAYFARER) return;
       const { type, request, result, detail, attested, script } = e.data ?? {};
@@ -62,7 +62,7 @@ export class Drafter {
   }
 
   async create(stop: Stop): Promise<void> {
-    if (this.wanted) return this.onResult(stop.id, { result: 'busy', detail: '' });
+    if (this.wanted) return this.onResult(stop, { result: 'busy', detail: '' });
     const wanted: Wanted = { request: `${Date.now()}-${stop.id}`, stop, user: recentLocation(), ready: true, taken: false };
     this.wanted = wanted;
     this.limit(REPLY_MS);
@@ -101,6 +101,6 @@ export class Drafter {
     if (result === 'silent') this.tab = null;
     if (!w) return;
     const parts = [result, detail, !w.user && locationProblem(), `script ${this.script || '?'}`];
-    this.onResult(w.stop.id, { result, attested, detail: parts.filter(Boolean).join(' · ') });
+    this.onResult(w.stop, { result, attested, detail: parts.filter(Boolean).join(' · ') });
   }
 }

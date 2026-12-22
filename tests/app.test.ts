@@ -114,13 +114,23 @@ describe('store', () => {
     const at = (id: string) => ({ id, title: id, lat: 36.75, lng: -3.52 });
     for (const id of ['a', 'b', 'c']) s.setMark(id, 'pending', at(id));
     s.reorder([at('c'), at('a')]);
-    s.updateStop('a', { title: 'Mural', draft: true });
+    s.updateStop('a', { title: 'Mural' });
+    s.setDraft(at('a'), true);
     s.setMark('b', undefined);
     s.setMark('c', 'proposed');
     expect(s.stops('pending')).toEqual([{ ...at('a'), title: 'Mural', draft: true }]);
     expect(s.stops('proposed')).toEqual([at('c')]);
     expect(new Store(disk).route).toEqual(s.route);
     expect(parseFile(JSON.stringify(s.snapshot())).route).toEqual(s.route);
+  });
+
+  it('keeps drafts that are not favourites', () => {
+    const disk = memory();
+    const s = new Store(disk);
+    s.setDraft({ id: 'a', title: 'a', lat: 36.75, lng: -3.52 }, true);
+    expect([s.stops('pending').length, new Store(disk).drafts().length]).toEqual([0, 1]);
+    s.setDraft(s.route[0], false);
+    expect(s.route).toEqual([]);
   });
 
   it('adopts old marks and does not reopen what was already proposed', () => {
@@ -146,11 +156,32 @@ describe('classification', () => {
     [{ amenity: 'bench', inscription: 'A Lorca' }, 'medium'],
     [{ amenity: 'waste_basket' }, 'low'],
     [{ amenity: 'school', name: 'CEIP' }, 'no'],
-    [{ leisure: 'pitch', access: 'private' }, 'no'],
+    [{ leisure: 'pitch', access: 'private' }, 'medium'],
+    [{ leisure: 'pitch', access: 'no' }, 'no'],
+    [{ leisure: 'garden', access: 'private', 'garden:type': 'residential' }, 'no'],
+    [{ leisure: 'swimming_pool', access: 'private' }, 'low'],
+    [{ leisure: 'swimming_pool', access: 'customers' }, 'medium'],
+    [{ leisure: 'swimming_pool', access: 'yes' }, 'high'],
+    [{ amenity: 'parking', access: 'private' }, 'no'],
+    [{ tourism: 'artwork', access: 'private' }, 'low'],
+    [{ amenity: 'cafe' }, 'medium'],
+    [{ amenity: 'fast_food' }, 'medium'],
     [{ amenity: 'restaurant', brand: "McDonald's" }, 'low'],
     [{ something: 'odd' }, 'low'],
   ])('%o is %s', (tags, level) => {
     expect(classify(tags as unknown as Record<string, string>).level).toBe(level);
+  });
+});
+
+describe('pools', () => {
+  it('tells shared ones by their size', () => {
+    const M = 1 / 110_574;
+    const pool = (id: number, side: number) => [
+      { type: 'way', id, center: { lat: 0, lon: 0 }, tags: { leisure: 'swimming_pool', access: 'private' } },
+      { type: 'way', id, geometry: [[0, 0], [side, 0], [side, side], [0, side], [0, 0]].map(([x, y]) => ({ lat: y * M, lon: x * M })) },
+    ];
+    const found = parseElements([...pool(1, 6), ...pool(2, 12)]);
+    expect(found.map((p) => classify(p.tags, p.area).level)).toEqual(['low', 'medium']);
   });
 });
 

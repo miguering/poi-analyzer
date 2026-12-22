@@ -20,6 +20,8 @@ export interface RouteContext {
   saveFile: (file: File) => Promise<void>;
   /** What would happen in the game if it were accepted here. */
   outcome: (at: LatLng) => HTMLElement;
+  /** Without it, as in Chrome on Android, drafts are finished by hand. */
+  hasScript: () => boolean;
 }
 
 /** Synchronous on purpose: opening another tab takes the focus away and clipboard.writeText can fail. */
@@ -50,10 +52,11 @@ export function createRouteView(ctx: RouteContext) {
   };
   // It stays on screen until the next attempt: a notice that fades is missed while in the other tab.
   let problem: ({ id: string } & DraftOutcome) | undefined;
-  const drafter = new Drafter((id, outcome) => {
+  const drafter = new Drafter((stop, outcome) => {
+    const { id } = stop;
     const saved = outcome.result === 'ok';
     problem = saved || outcome.result === 'busy' ? undefined : { id, ...outcome };
-    if (saved) store.updateStop(id, { draft: true });
+    if (saved) store.setDraft(stop, true);
     flash(saved && outcome.attested === false ? t('Draft saved, but Wayfarer has not recorded that you are nearby. To submit it you will have to be within 10 km.') : RESULTS[outcome.result]);
     ctx.render();
   });
@@ -102,15 +105,19 @@ export function createRouteView(ctx: RouteContext) {
   function tab(): HTMLElement[] {
     const stops = store.stops('pending');
     const done = store.stops('proposed');
-    const proposed = done.length
-      ? [h('details', { id: 'proposed' }, h('summary', {}, t('Already submitted ({n})', { n: done.length })), h('ul', { class: 'list numbered' }, ...done.map((s) => row(s))))]
-      : [];
+    const drafts = store.drafts().filter((s) => store.marks.get(s.id) !== 'pending');
+    const others = [
+      ...(drafts.length ? [h('h3', {}, t('Drafts in Wayfarer')), h('ul', { class: 'list numbered' }, ...drafts.map((s) => row(s)))] : []),
+      ...(done.length
+        ? [h('details', { id: 'proposed' }, h('summary', {}, t('Already submitted ({n})', { n: done.length })), h('ul', { class: 'list numbered' }, ...done.map((s) => row(s))))]
+        : []),
+    ];
     if (!stops.length) {
       return [
         h('h2', {}, t('No favourites yet')),
         h('p', {}, t('Save the places you want to visit and photograph here. You can then sort them by distance, open the route in Google Maps and send them to your phone.')),
-        h('p', { class: 'soft' }, t('To add one, open a candidate and press “Favourite”, or tap any point on the map.')),
-        ...proposed,
+        h('p', { class: 'soft' }, t('To add one, open a candidate and press its star, or tap any point on the map.')),
+        ...others,
       ];
     }
     if (shared && shared.route !== JSON.stringify(stops)) shared = undefined;
@@ -125,7 +132,7 @@ export function createRouteView(ctx: RouteContext) {
       ),
       ...(stops.length > GOOGLE_MAX ? [h('p', { class: 'soft small' }, t('Google Maps only opens the first {n} spots.', { n: GOOGLE_MAX }))] : []),
       h('ul', { class: 'list numbered' }, ...stops.map(row)),
-      ...proposed,
+      ...others,
       h('h3', {}, t('Take them with you')),
       h(
         'div',
@@ -159,10 +166,98 @@ export function createRouteView(ctx: RouteContext) {
     ];
   }
 
+  /** Id of the place being sent without the script, whose steps are on screen. */
+  let byHand: string | undefined;
+  const isDraft = (id: string) => !!store.route.find((x) => x.id === id)?.draft;
+  const coords = (p: LatLng) => `${p.lat.toFixed(6)}, ${p.lng.toFixed(6)}`;
+
+  /** The main button of every place. It only ever makes a draft, and one per click. */
+  function sendButton(s: Stop, main = true): HTMLElement {
+    if (isDraft(s.id)) return Object.assign(link(SUBMIT, t('Open my drafts')), { className: 'main' });
+    const saving = drafter.saving === s.id;
+    // The title may have been edited since the sheet was painted.
+    const now = () => store.route.find((x) => x.id === s.id) ?? s;
+    const start = () => {
+      problem = undefined;
+      if (ctx.hasScript()) {
+        void drafter.create(now());
+      } else {
+        byHand = s.id;
+        copied(coords(s), t('Location copied.'));
+        window.open(SUBMIT, '_blank', 'noopener');
+      }
+      ctx.render();
+      document.getElementById('by-hand')?.scrollIntoView();
+    };
+    return h(
+      'button',
+      { type: 'button', id: 'send', class: main ? 'main' : '', disabled: saving, onclick: start },
+      h('span', {}, saving ? t('Saving draft…') : t('Send to Wayfarer')),
+      h('small', {}, t('as a draft')),
+    );
+  }
+
+  /** What the user has to know about the draft of this place, next to that button. */
+  function sendStatus(s: Stop): HTMLElement[] {
+    if (isDraft(s.id)) {
+      return [h('div', { class: 'fact' }, h('strong', {}, t('Draft saved in Wayfarer')), h('p', {}, t('It is not submitted yet. Open it in Wayfarer, add the photo and text, and submit it.')))];
+    }
+    if (ctx.hasScript()) void warmLocation();
+    if (problem?.id === s.id) {
+      return [h('div', { class: 'fact', id: 'draft-problem' }, h('strong', {}, t('The draft was not saved')), h('p', {}, RESULTS[problem.result]), h('p', { class: 'small soft' }, problem.detail))];
+    }
+    if (byHand === s.id && !ctx.hasScript()) {
+      const title = () => store.route.find((x) => x.id === s.id)?.title ?? s.title;
+      return [
+        h(
+          'div',
+          { class: 'fact', id: 'by-hand' },
+          h('strong', {}, t('Finish the draft in Wayfarer')),
+          h(
+            'ol',
+            {},
+            h('li', {}, t('Tap the address bar above the map and paste the location, which is already copied. Check the pin.')),
+            h('li', {}, t('Come back to copy the title and paste it too.')),
+            h('li', {}, t('Choose “Save as Draft”.')),
+          ),
+          h(
+            'div',
+            { class: 'actions' },
+            button('copy-title', t('Copy title'), () => copied(title(), t('Title copied.'))),
+            button('copy-coords', t('Copy location'), () => copied(coords(s), t('Location copied.'))),
+            button('hand-done', t('I have saved it'), () => {
+              byHand = undefined;
+              store.setDraft(s, true);
+            }),
+          ),
+        ),
+      ];
+    }
+    // Once a draft has been made, how it works is already known.
+    if (store.route.some((x) => x.draft)) return [];
+    return [
+      h(
+        'p',
+        { class: 'soft small' },
+        ctx.hasScript()
+          ? t('It saves a draft with the title and location, and you submit it from Wayfarer. The Scopely terms forbid automating its site, and your account could be suspended.')
+          : t('It copies the location and opens Wayfarer, where you save the draft. With the script from the “Load POIs” screen it is done for you.'),
+      ),
+    ];
+  }
+
+  const star = (s: Stop) => {
+    const on = store.marks.get(s.id) === 'pending';
+    const name = on ? t('Remove from favourites') : t('Add to favourites');
+    return button('mark-pending', on ? '★' : '☆', () => store.setMark(s.id, on ? undefined : 'pending', s), { class: 'icon', 'aria-pressed': String(on), 'aria-label': name, title: name });
+  };
+  /** The same three actions for every place, always in the same position. */
+  const actions = (s: Stop, main = true) => h('div', { class: 'foot' }, star(s), sendButton(s, main), link(directionsUrl(s), t('Directions')));
+
   function detail(s: Stop): HTMLElement[] {
     const pending = store.stops('pending');
     const i = pending.findIndex((x) => x.id === s.id);
-    const next = i >= 0 ? pending[(i + 1) % pending.length] : pending[0];
+    const next = i >= 0 ? pending[(i + 1) % pending.length] : undefined;
     const proposed = store.marks.get(s.id) === 'proposed';
     const name = h('input', {
       id: 'stop-title',
@@ -172,77 +267,26 @@ export function createRouteView(ctx: RouteContext) {
     }) as HTMLInputElement;
     // As a property, not an attribute: typing then does not force the panel to repaint.
     name.value = s.title;
-    const title = () => name.value.trim() || s.title;
-    const stop = () => store.route.find((x) => x.id === s.id) ?? s;
-    const saving = drafter.saving === s.id;
-    if (!s.draft) void warmLocation();
-    const submit = link(SUBMIT, t('Copy title and open Wayfarer'));
-    submit.addEventListener('click', () => copied(title(), t('Title copied.')));
     return [
       name,
       ctx.outcome(s),
-      ...(s.draft
-        ? [h('p', {}, t('It already has a draft. Open it in Wayfarer, add the photo and text, and submit it.'))]
-        : [
-            h('p', {}, t('Saves a draft with this title and location. After that you only need to add the photo and text in Wayfarer.')),
-            ...(problem?.id === s.id
-              ? [h('div', { class: 'fact', id: 'draft-problem' }, h('strong', {}, t('The draft was not saved')), h('p', {}, RESULTS[problem.result]), h('p', { class: 'small soft' }, problem.detail))]
-              : []),
-            h('p', { class: 'soft small' }, t('Needs the script from the “Load POIs” screen and your Wayfarer session. The Scopely terms forbid automating its site, and your account could be suspended.')),
-          ]),
-      h(
-        'details',
-        { id: 'by-hand' },
-        h('summary', {}, t('Do it by hand')),
-        h('p', {}, t('In Wayfarer, start a new submission, place the pin, paste the title and save it as a draft.')),
-        h(
-          'div',
-          { class: 'actions' },
-          submit,
-          button('copy-coords', t('Copy coordinates'), () => copied(`${s.lat.toFixed(6)}, ${s.lng.toFixed(6)}`, t('Coordinates copied.'))),
-        ),
-      ),
+      ...sendStatus(s),
       h(
         'details',
         { id: 'info' },
         h('summary', {}, t('More options')),
         h('p', { class: 'soft small' }, t('Wayfarer needs you to be within 10 km of the spot. Place the pin accurately from the start: moving it more than 80 m means going back.')),
-      h(
-        'div',
-        { class: 'actions' },
-        button('stop-draft', t('Draft saved'), () => store.updateStop(s.id, { draft: !s.draft }), { 'aria-pressed': String(!!s.draft) }),
-        button('stop-done', t('Already submitted'), () => store.setMark(s.id, proposed ? 'pending' : 'proposed'), { 'aria-pressed': String(proposed) }),
-        button('stop-remove', t('Remove from favourites'), () => {
-          store.setMark(s.id, undefined);
-          ctx.open(undefined);
-        }),
+        h(
+          'div',
+          { class: 'actions' },
+          button('stop-draft', t('Draft saved'), () => store.setDraft(s, !s.draft), { 'aria-pressed': String(!!s.draft) }),
+          button('stop-done', t('Already submitted'), () => store.setMark(s.id, proposed ? 'pending' : 'proposed', s), { 'aria-pressed': String(proposed) }),
+        ),
       ),
-      ),
-      h(
-        'div',
-        { class: 'foot' },
-        s.draft
-          ? Object.assign(link(SUBMIT, t('Open my drafts')), { className: 'main' })
-          : h(
-              'button',
-              {
-                type: 'button',
-                id: 'create-draft',
-                class: 'main',
-                disabled: saving,
-                onclick: () => {
-                  problem = undefined;
-                  void drafter.create({ ...stop(), title: title() });
-                  ctx.render();
-                },
-              },
-              saving ? t('Saving draft…') : t('Create draft'),
-            ),
-        link(directionsUrl(s), t('Directions')),
-        next && next.id !== s.id && button('next', t('Next →'), () => ctx.open(next.id), { title: next.title }),
-      ),
+      ...(next && next.id !== s.id ? [h('div', { class: 'actions' }, button('next', t('Next: {title} →', { title: next.title }), () => ctx.open(next.id)))] : []),
+      actions(s),
     ];
   }
 
-  return { tab, detail };
+  return { tab, detail, actions, sendStatus };
 }

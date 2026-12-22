@@ -199,9 +199,9 @@ export class MapView {
   }
 
   goTo(p: LatLng, zoom = Math.max(this.zoom, 17)): void {
-    // The sheet covers the bottom of a phone and the right side of a computer.
+    // The sheet covers the bottom of a phone.
     const phone = matchMedia('(max-width: 760px)').matches;
-    this.map.easeTo({ center: p, zoom, offset: phone ? [0, -innerHeight * 0.2] : [-190, 0] });
+    this.map.easeTo({ center: p, zoom, offset: phone ? [0, -innerHeight * 0.2] : [0, 0] });
   }
 
   private set(id: SourceId, features: GeoJSON.Feature[]): void {

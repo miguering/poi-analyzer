@@ -27,7 +27,7 @@ describe('translations', () => {
       ...Object.values(LEVELS).flatMap((l) => [l.name, l.one, l.hint]),
       ...Object.values(MARKS),
       ...Object.values(POI_TYPES),
-      ...[{ leisure: 'park', access: 'private' }, { amenity: 'bench', inscription: 'x' }, { shop: 'art', brand: 'x' }, {}].map(
+      ...[{ leisure: 'park', access: 'private' }, { leisure: 'park', access: 'no' }, { amenity: 'parking', access: 'private' }, { tourism: 'artwork', access: 'private' }, { leisure: 'swimming_pool', access: 'yes' }, { leisure: 'swimming_pool', access: 'customers' }, { amenity: 'bench', inscription: 'x' }, { shop: 'art', brand: 'x' }, {}].map(
         (tags) => classify(tags as unknown as Record<string, string>).why,
       ),
     ];

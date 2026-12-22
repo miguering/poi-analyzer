@@ -34,7 +34,7 @@ export interface Snapshot {
   /** L14 cells loaded from the game map. */
   game?: string[];
   marks: Record<string, Mark>;
-  /** Places marked as favourite or already proposed, in visiting order. */
+  /** Favourites, drafts and what is already proposed, in visiting order. */
   route: Stop[];
 }
 
@@ -209,9 +209,19 @@ export class Store {
   stops(mark: Mark): Stop[] {
     return this.route.filter((s) => this.marks.get(s.id) === mark);
   }
-  updateStop(id: string, patch: Partial<Pick<Stop, 'title' | 'draft'>>): void {
+  updateStop(id: string, patch: Partial<Pick<Stop, 'title'>>): void {
     this.route = this.route.map((s) => (s.id === id ? { ...s, ...patch } : s));
     this.commit();
+  }
+  /** Sending to Wayfarer does not depend on it being a favourite. */
+  setDraft(place: Stop, draft: boolean): void {
+    this.addStop(place);
+    this.route = this.route.map((s) => (s.id === place.id ? { ...s, draft } : s)).filter((s) => this.inRoute(s));
+    this.commit();
+  }
+  /** Drafts still to be submitted, favourite or not. */
+  drafts(): Stop[] {
+    return this.route.filter((s) => s.draft && this.marks.get(s.id) !== 'proposed');
   }
   /** Puts these stops first and in this order. */
   reorder(first: Stop[]): void {
@@ -281,7 +291,7 @@ export class Store {
   }
   private inRoute(s: Stop): boolean {
     const mark = this.marks.get(s.id);
-    return mark === 'pending' || mark === 'proposed';
+    return mark === 'pending' || mark === 'proposed' || !!s.draft;
   }
   private addStop({ id, title, lat, lng, draft }: Stop): void {
     if (this.route.some((s) => s.id === id)) return;

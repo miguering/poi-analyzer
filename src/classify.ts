@@ -3,7 +3,7 @@ import { t } from './i18n';
 /**
  * Turns OpenStreetMap tags into candidates. Nothing is discarded: whatever is
  * unlikely to be accepted gets a lower level, with the reason in plain sight.
- * Criteria: Wayfarer help centre (eligibility, rejection and library).
+ * Criteria: Wayfarer help centre (eligibility, rejection and forum library), as of October 2026.
  */
 export type Level = 'high' | 'medium' | 'low' | 'no';
 export type Category =
@@ -49,13 +49,20 @@ export const CATEGORIES: Record<Category, string> = {
   other: 'Other',
 };
 
+const POOL_UNKNOWN = 'Community and sports pools qualify; those of a single-family home do not. OpenStreetMap does not say which one this is.';
+/** Almost all pools above this size belong to a community, a hotel or a sports centre. */
+const SHARED_POOL_M2 = 75;
+
 type Rule = [key: string, values: string | null, category: Category, label: string, level: Level, why: string];
 
 // The first matching rule wins: they go from the most specific to the most generic.
 export const RULES: Rule[] = [
   ['amenity', 'school|kindergarten|childcare', 'other', 'School', 'no', 'Schools and nurseries are grounds for rejection.'],
-  ['amenity', 'hospital|clinic|police|fire_station|prison', 'other', 'Emergency or security service', 'no', 'Places that could obstruct emergency or security services are not accepted.'],
+  ['amenity', 'hospital|police|fire_station|prison', 'other', 'Emergency or security service', 'no', 'Places that could obstruct emergency or security services are not accepted.'],
   ['amenity', 'stripclub|brothel|love_hotel|swingerclub', 'other', 'Adult venue', 'no', 'Adult venues are grounds for rejection.'],
+  ['social_facility', 'shelter', 'other', 'Safety shelter', 'no', 'Safety shelters are grounds for rejection.'],
+  ['sport', 'shooting', 'sport', 'Shooting range', 'no', 'Shooting ranges are grounds for rejection.'],
+  ['garden:type', 'residential', 'park', 'Private garden', 'no', 'Anything on the property of a single-family home is rejected.'],
   ['shop', 'alcohol|weapons|erotic|cannabis', 'retail', 'Adult-only shop', 'no', 'Liquor stores, gun shops and adult shops are grounds for rejection.'],
   ['amenity', 'grave_yard|crematorium|funeral_hall', 'other', 'Cemetery or funeral home', 'no', 'Cemeteries are considered sensitive locations.'],
 
@@ -73,10 +80,10 @@ export const RULES: Rule[] = [
   ['leisure', 'playground', 'park', 'Playground', 'high', 'It is a place to socialise. Submit the whole playground as one.'],
   ['leisure', 'fitness_station', 'sport', 'Outdoor exercise area', 'high', 'Public exercise equipment encourages people to work out.'],
   ['leisure', 'park|garden|nature_reserve', 'park', 'Park or garden', 'high', 'Public parks are eligible. The sign helps as an anchor.'],
-  ['leisure', 'pitch|track|sports_centre|stadium|ice_rink|disc_golf_course|miniature_golf|golf_course', 'sport', 'Sports facility', 'high', 'It encourages sport. Place the pin where it does not interfere with play.'],
+  ['leisure', 'pitch|track|sports_centre|stadium|ice_rink|disc_golf_course|miniature_golf|golf_course|water_park', 'sport', 'Sports facility', 'high', 'It encourages sport. Place the pin where it does not interfere with play.'],
   ['leisure', 'dog_park|bandstand|picnic_table|firepit|outdoor_seating|bird_hide|amusement_arcade|dance|common', 'park', 'Leisure area', 'medium', 'A place to gather if it is permanent and public.'],
   ['leisure', 'fitness_centre', 'sport', 'Gym', 'medium', 'Depends on how relevant it is to the area.'],
-  ['leisure', 'swimming_pool', 'sport', 'Swimming pool', 'low', 'Only community or sports centre pools qualify.'],
+  ['leisure', 'swimming_pool', 'sport', 'Swimming pool', 'low', POOL_UNKNOWN],
   ['place', 'square', 'park', 'Square', 'high', 'Squares are gathering places.'],
 
   ['amenity', 'library|theatre|arts_centre|community_centre|cinema|planetarium|exhibition_centre|music_venue', 'culture', 'Cultural venue', 'high', 'It is a place for culture and gathering.'],
@@ -96,8 +103,7 @@ export const RULES: Rule[] = [
   ['heritage', null, 'history', 'Protected heritage', 'high', 'It is listed as heritage.'],
   ['ruins', null, 'history', 'Ruins', 'medium', 'They qualify with historical value and safe access.'],
 
-  ['amenity', 'restaurant|cafe|bar|pub|biergarten|ice_cream|food_court', 'hospitality', 'Bar or restaurant', 'medium', 'Qualifies if it is popular or has a history. Include reviews or articles.'],
-  ['amenity', 'fast_food', 'hospitality', 'Fast food', 'low', 'Chains usually only pass in rural areas.'],
+  ['amenity', 'restaurant|cafe|bar|pub|biergarten|ice_cream|food_court|fast_food', 'hospitality', 'Bar or restaurant', 'medium', 'Qualifies if it is a popular place to meet or has something special. Include reviews or articles.'],
   ['tourism', 'hotel|hostel|guest_house|motel|apartment|chalet|camp_site|caravan_site', 'hospitality', 'Accommodation', 'low', 'Only qualifies with notable architecture or history.'],
   ['shop', 'games|books|video_games|music|art|craft|pottery|collector|musical_instrument', 'retail', 'Specialist shop', 'medium', 'Distinctive shops, such as game or comic shops, may qualify.'],
   ['shop', 'mall', 'retail', 'Shopping centre', 'medium', 'May qualify as a social space as a whole.'],
@@ -142,7 +148,8 @@ const FALLBACK: Verdict = {
   why: 'It does not fit any known category. Check it on site.',
 };
 
-export function classify(tags: Tags): Verdict {
+/** `area` in m², when the outline is known. */
+export function classify(tags: Tags, area = 0): Verdict {
   const hit = COMPILED.find(({ key, values }) => {
     const v = tags[key];
     return v !== undefined && v !== 'no' && (!values || v.split(';').some((x) => values.has(x.trim())));
@@ -150,8 +157,21 @@ export function classify(tags: Tags): Verdict {
   const v = hit?.verdict ?? FALLBACK;
   if (v.level === 'no') return v;
 
-  if (tags.access === 'private' || tags.access === 'no') {
-    return { ...v, level: 'no', why: 'OpenStreetMap marks it as private access.' };
+  if (tags.access === 'no') return { ...v, level: 'no', why: 'OpenStreetMap marks it as closed to everyone.' };
+  if (tags.leisure === 'swimming_pool') {
+    if (/^(yes|public|permissive)$/.test(tags.access)) return { ...v, level: 'high', why: 'Public pools are places for exercise and gathering. Place the pin on the edge.' };
+    if (/^(customers|permit|members)$/.test(tags.access) || area >= SHARED_POOL_M2) {
+      return { ...v, level: 'medium', why: 'It seems to be shared, by its access or its size. Community pools qualify. Place the pin on the edge.' };
+    }
+    return v;
+  }
+  if (tags.access === 'private') {
+    // Restricted access is not a reason for rejection; a single-family home is.
+    if (v.category === 'sport' || v.category === 'park') {
+      return { ...v, level: v.level === 'low' ? 'low' : 'medium', why: 'Private access. It qualifies if a residential community or a club shares it, not if it belongs to a single-family home.' };
+    }
+    if (v.category === 'furniture' || v.category === 'other') return { ...v, level: 'no', why: 'OpenStreetMap marks it as private access.' };
+    return { ...v, level: 'low', why: 'Private access. It only qualifies if a community can use it, never on the property of a single-family home.' };
   }
   if (tags.amenity === 'bench' && (tags.memorial || tags.artwork_type || tags.inscription)) {
     return { ...v, level: 'medium', why: 'It has a dedication or artistic value, which is what can make a bench qualify.' };

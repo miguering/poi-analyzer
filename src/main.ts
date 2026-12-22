@@ -16,7 +16,7 @@ import { SchoolIndex } from './schools';
 import { cellCenter, cellKey, cellToken, cover, parseKey, type LatLng } from './s2';
 import { isInactive, isManual, KEY as DATA_KEY, l14Of, l17Of, MARKS, occupies, POI_TYPES, Store, type Mark, type Poi, type PoiType } from './store';
 
-type Tab = 'candidates' | 'cells' | 'favourites' | 'load';
+type Tab = 'candidates' | 'cells' | 'favourites' | 'show' | 'layer' | 'load' | 'look';
 type Detail = { kind: 'candidate' | 'poi' | 'stop'; id: string } | { kind: 'cell'; l17: string; at: LatLng };
 
 const MIN_LOAD_ZOOM = 14;
@@ -32,6 +32,8 @@ const notice = $('notice');
 const hint = $('hint');
 const menu = $('menu');
 const menuButton = $('open-menu');
+/** With room for it, the menu is a sidebar that never closes, and lists and places open inside it. */
+const wide = matchMedia('(min-width: 761px)');
 
 const settings = loadSettings();
 setLang(settings.lang);
@@ -88,6 +90,7 @@ const routeView = createRouteView({
   render: () => render(),
   saveFile,
   outcome: (at) => h('div', {}, ...schoolWarning(at), outcome(at, l17Of(at))),
+  hasScript: () => source.state !== 'missing',
 });
 
 const loadView = createLoadView({
@@ -180,7 +183,7 @@ function renderHint(): void {
       hint.dataset.id = id;
       hint.replaceChildren(h('p', {}, text), h('button', { type: 'button', onclick: run }, action));
     }
-    hint.hidden = !panel.hidden || !menu.hidden;
+    hint.hidden = !wide.matches && (!panel.hidden || !menu.hidden);
   };
   if (view.zoom < MIN_LOAD_ZOOM) return say('zoom', t('Zoom in or search for your city.'), t('Search'), () => showMenu(true, '#city'));
   if (game.state === 'limit') return say('limit', t('The game map has rejected the requests. It is best to wait a while before trying again.'), t('Retry'), () => game.retry());
@@ -211,6 +214,7 @@ function open(d: Detail | undefined, move = true): void {
 
 function show(next: Tab | undefined): void {
   screen = next;
+  lastBody = '';
   showMenu(false);
   open(undefined);
 }
@@ -219,22 +223,25 @@ function show(next: Tab | undefined): void {
 
 let lastBody = '';
 function render(): void {
-  const c = detail?.kind === 'candidate' ? candidates.get(detail.id) : undefined;
+  const s = detail?.kind === 'stop' ? stopOf(detail.id) : undefined;
+  // A favourite whose star is removed goes on being a candidate.
+  const c = detail?.kind === 'candidate' || (detail?.kind === 'stop' && !s) ? candidates.get(detail.id) : undefined;
   const p = detail?.kind === 'poi' ? store.pois.get(detail.id) : undefined;
   const focused = document.activeElement?.id;
   // Repainting under the finger closes the keyboard and the disclosures, so their state is kept.
   const opened = [...content.querySelectorAll('details[open]')].map((d) => d.id);
   const scroll = content.scrollTop;
-  const s = detail?.kind === 'stop' ? stopOf(detail.id) : undefined;
   let body: HTMLElement[];
   if (c) body = candidateDetail(c);
   else if (p) body = poiDetail(p);
   else if (s) body = routeView.detail(s);
   else if (detail?.kind === 'cell') body = cellDetail(detail.l17, detail.at);
-  else if (screen) body = { candidates: candidatesTab, cells: cellsTab, favourites: routeView.tab, load: loadView.tab }[screen]();
+  else if (screen) body = { candidates: candidatesTab, cells: cellsTab, favourites: routeView.tab, show: showTab, layer: layerTab, look: lookTab, load: loadView.tab }[screen]();
   else body = [];
   panel.hidden = !body.length;
-  $('back').hidden = !(detail && screen);
+  // On a phone the menu is behind the list; a place opened from the map has nothing behind.
+  $('back').hidden = !wide.matches && !screen;
+  renderMenu();
 
   const next = body.map((e) => e.outerHTML).join('');
   if (next === lastBody) return;
@@ -258,7 +265,7 @@ function toggle<T>(set: Set<T>, v: T): void {
 
 const button = (id: string, text: string, onclick: () => void, extra: Record<string, string> = {}) =>
   h('button', { type: 'button', id, onclick, ...extra }, text);
-/** Main actions, always in reach of the thumb at the bottom of the sheet. */
+/** Main actions, always in reach of the thumb at the bottom. */
 const foot = (...actions: (HTMLElement | false)[]) => h('div', { class: 'foot' }, ...actions);
 const directions = (p: LatLng) => link(directionsUrl(p), t('Directions'));
 
@@ -360,7 +367,7 @@ function cellsTab(): HTMLElement[] {
         a.missing - b.missing ||
         b.freeWithCandidates - a.freeWithCandidates,
     );
-  if (!useful.length) return [h('p', { class: 'soft' }, t('Zoom in on the map to see the cells in this area.'))];
+  if (!useful.length) return [h('h2', {}, t('Cells close to a gym')), h('p', { class: 'soft' }, t('Zoom in on the map to see the cells in this area.'))];
   return [
     h('h2', {}, t('Cells close to a gym')),
     h('p', { class: 'soft small' }, t('L14 cells on screen, closest to a new gym first.')),
@@ -443,7 +450,7 @@ function mapLinks(p: LatLng): HTMLElement {
 function candidateDetail(c: Candidate): HTMLElement[] {
   const mark = store.marks.get(c.id);
   const duplicate = store.nearest(c);
-  const favourite = mark === 'pending';
+  const stop = stopOf(c.id) ?? { id: c.id, title: c.title, lat: c.lat, lng: c.lng };
   const { level, why, label } = c.verdict;
   return [
     h('h2', {}, c.title),
@@ -452,6 +459,7 @@ function candidateDetail(c: Candidate): HTMLElement[] {
       ? [h('div', { class: 'fact' }, h('strong', {}, t('Possible duplicate')), h('p', {}, t('“{name}” is {m} m away.', { name: duplicate.poi.title, m: Math.round(duplicate.meters) })))]
       : []),
     level === 'no' ? h('div', { class: 'fact' }, h('strong', {}, c.school && why === SCHOOL_WHY ? c.school : t('Wayfarer would reject it')), h('p', {}, t(why))) : outcome(c, c.l17),
+    ...routeView.sendStatus(stop),
     h(
       'details',
       { id: 'info' },
@@ -471,14 +479,7 @@ function candidateDetail(c: Candidate): HTMLElement[] {
       h('dl', {}, ...Object.entries(c.tags).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
       link(`https://www.openstreetmap.org/${c.id}`, t('View on OpenStreetMap')),
     ),
-    foot(
-      button('mark-pending', favourite ? `★ ${t('Favourite')}` : `☆ ${t('Favourite')}`, () => store.setMark(c.id, favourite ? undefined : 'pending', c), { 'aria-pressed': String(favourite) }),
-      button('propose', t('Draft'), () => {
-        if (!stopOf(c.id)) store.setMark(c.id, 'pending', c);
-        open({ kind: 'stop', id: c.id });
-      }),
-      directions(c),
-    ),
+    routeView.actions(stop, level !== 'no'),
   ];
 }
 
@@ -636,7 +637,7 @@ function change(next: Partial<typeof settings>): void {
   }
   applyTheme();
   if (next.basemap || (next.theme && settings.basemap === 'auto')) view.setBasemap(settings);
-  renderMenu();
+  refresh();
 }
 
 function choices<K extends string>(id: string, names: Record<K, string>, current: K, pick: (k: K) => void): HTMLElement {
@@ -669,87 +670,110 @@ const SHOW: { id: string; name: string; dot: HTMLElement; on: () => boolean; fli
   })),
 ];
 
-/** Everything that is not looking at the map lives here, behind a single button. */
-function renderMenu(): void {
-  const focused = document.activeElement?.id;
-  const opened = [...menu.querySelectorAll('details[open]')].map((d) => d.id);
-  const scroll = menu.scrollTop;
-  const pickMap = (k: BasemapId) => {
+function showTab(): HTMLElement[] {
+  return [
+    h('h2', {}, t('What the map shows')),
+    ...SHOW.map((o) =>
+      h(
+        'label',
+        { class: 'switch' },
+        o.dot,
+        h('span', {}, o.name),
+        h('input', {
+          id: `show-${o.id}`,
+          type: 'checkbox',
+          role: 'switch',
+          checked: o.on(),
+          onchange: () => {
+            o.flip();
+            settings.hide = SHOW.filter((x) => !x.on()).map((x) => x.id);
+            saveSettings(settings);
+          },
+        }),
+      ),
+    ),
+  ];
+}
+
+function layerTab(): HTMLElement[] {
+  const pick = (k: BasemapId) => {
     if (k === 'pnoa') flash(t('The aerial imagery comes from IGN and only covers Spain.'));
     change({ basemap: k });
   };
-  const go = (to: Tab, icon: string, name: string, n?: number) =>
-    h('button', { type: 'button', id: `tab-${to}`, onclick: () => show(to) }, h('span', { 'aria-hidden': 'true' }, icon), name, n ? h('span', { class: 'count' }, String(n)) : '');
-  const city = menu.querySelector<HTMLInputElement>('#city')?.value ?? '';
-  menu.replaceChildren(
+  return [h('h2', {}, t('Map layer')), choices<BasemapId>('map', translated(BASEMAPS), settings.basemap, pick)];
+}
+
+function lookTab(): HTMLElement[] {
+  return [
+    h('h2', {}, t('Appearance and language')),
+    choices<Theme>('theme', translated(THEMES), settings.theme, (theme) => change({ theme })),
+    choices<Lang>('lang', LANGS, settings.lang, (lang) => change({ lang })),
+  ];
+}
+
+const city = h('input', { id: 'city', type: 'search', name: 'q', placeholder: t('City or address'), 'aria-label': t('Search for a city or address'), autocomplete: 'off' });
+const nav = h('nav', {});
+menu.append(h('form', { id: 'search', role: 'search', onsubmit: search }, city, h('button', { type: 'submit' }, t('Search'))), nav);
+
+let lastMenu = '';
+/** Everything that is not looking at the map. Every row works the same: it opens its own page. */
+function renderMenu(): void {
+  const go = (to: Tab, icon: string, name: string, value = '') =>
     h(
-      'form',
-      { id: 'search', role: 'search', onsubmit: search },
-      h('input', { id: 'city', type: 'search', name: 'q', value: city, placeholder: t('Search for a city or address'), 'aria-label': t('Search for a city or address'), autocomplete: 'off' }),
-      h('button', { type: 'submit' }, t('Search')),
-    ),
-    h(
-      'nav',
-      {},
-      go('favourites', '★', t('Favourites'), store.stops('pending').length),
-      go('candidates', '●', t('Candidates in this area')),
-      go('cells', '▦', t('Cells close to a gym')),
-      go('load', '⇩', t('Load POIs'), store.pois.size),
-    ),
-    h(
-      'details',
-      { id: 'menu-show' },
-      h('summary', {}, t('What the map shows')),
-      ...SHOW.map((o) =>
-        h(
-          'label',
-          { class: 'switch' },
-          o.dot,
-          h('span', {}, o.name),
-          h('input', {
-            id: `show-${o.id}`,
-            type: 'checkbox',
-            role: 'switch',
-            checked: o.on(),
-            onchange: () => {
-              o.flip();
-              settings.hide = SHOW.filter((x) => !x.on()).map((x) => x.id);
-              saveSettings(settings);
-            },
-          }),
-        ),
-      ),
-    ),
-    h('details', { id: 'menu-map' }, h('summary', {}, t('Map layer')), choices<BasemapId>('map', translated(BASEMAPS), settings.basemap, pickMap)),
-    h(
-      'details',
-      { id: 'menu-look' },
-      h('summary', {}, t('Appearance and language')),
-      choices<Theme>('theme', translated(THEMES), settings.theme, (theme) => change({ theme })),
-      choices<Lang>('lang', LANGS, settings.lang, (lang) => change({ lang })),
-    ),
-  );
-  for (const id of opened) document.getElementById(id)?.setAttribute('open', '');
-  menu.scrollTop = scroll;
-  if (focused && menu.querySelector(`#${CSS.escape(focused)}`)) document.getElementById(focused)?.focus();
+      'button',
+      { type: 'button', id: `tab-${to}`, onclick: () => show(to) },
+      h('span', { class: 'glyph', 'aria-hidden': 'true' }, icon),
+      h('span', { class: 'name' }, name),
+      h('span', { class: 'value' }, value),
+      h('span', { class: 'glyph', 'aria-hidden': 'true' }, '›'),
+    );
+  const places = new Set([...store.stops('pending'), ...store.drafts()].map((s) => s.id)).size;
+  const rows = [
+    h('h3', {}, t('Places')),
+    go('favourites', '★', t('Favourites and drafts'), places ? String(places) : ''),
+    go('candidates', '●', t('Candidates in this area'), visible.length ? String(visible.length) : ''),
+    go('cells', '▦', t('Cells close to a gym')),
+    h('h3', {}, t('Map')),
+    go('show', '◆', t('What the map shows'), `${SHOW.filter((o) => o.on()).length}/${SHOW.length}`),
+    go('layer', '◱', t('Map layer'), t(BASEMAPS[settings.basemap] ?? BASEMAPS.auto)),
+    h('h3', {}, t('Settings')),
+    go('load', '⇩', t('Load POIs'), store.pois.size ? String(store.pois.size) : ''),
+    go('look', '⚙\uFE0E', t('Appearance and language')),
+  ];
+  const next = rows.map((e) => e.outerHTML).join('');
+  if (next === lastMenu) return;
+  lastMenu = next;
+  const focused = document.activeElement?.id;
+  const had = nav.contains(document.activeElement);
+  nav.replaceChildren(...rows);
+  if (had && focused) document.getElementById(focused)?.focus({ preventScroll: true });
 }
 
 function showMenu(on: boolean, focus?: string): void {
-  if (on) renderMenu();
-  menu.hidden = !on;
-  $('scrim').hidden = !on;
-  menuButton.setAttribute('aria-expanded', String(on));
-  if (focus) menu.querySelector<HTMLElement>(focus)?.focus();
+  if (on && wide.matches) show(undefined);
+  const drawer = on && !wide.matches;
+  menu.hidden = !drawer;
+  $('scrim').hidden = !drawer;
+  menuButton.setAttribute('aria-expanded', String(drawer));
+  if (on && focus) menu.querySelector<HTMLElement>(focus)?.focus();
   renderHint();
 }
 menuButton.addEventListener('click', () => showMenu(menu.hidden !== false));
+wide.addEventListener('change', () => {
+  showMenu(false);
+  render();
+});
 $('scrim').addEventListener('click', () => showMenu(false));
 $('retry').addEventListener('click', () => {
   retries = 0;
   places.retry(view.bounds);
 });
 $('close').addEventListener('click', () => show(undefined));
-$('back').addEventListener('click', () => open(undefined));
+$('back').addEventListener('click', () => {
+  if (detail && screen) return open(undefined);
+  show(undefined);
+  showMenu(true);
+});
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (!menu.hidden) {

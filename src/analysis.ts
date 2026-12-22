@@ -29,7 +29,7 @@ export interface Filters {
 export const SCHOOL_WHY = 'It is on school grounds. Wayfarer rejects everything inside, even sports courts that open to the public.';
 
 export function toCandidate(p: OsmPlace, schools?: SchoolIndex): Candidate {
-  let verdict = classify(p.tags);
+  let verdict = classify(p.tags, p.area);
   const school = schools?.at(p);
   if (school && verdict.level !== 'no') verdict = { ...verdict, level: 'no', why: SCHOOL_WHY };
   const l17 = l17Of(p);
