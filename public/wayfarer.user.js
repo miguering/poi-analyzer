@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         POI Analyzer para Wayfarer
 // @namespace    poi-analyzer
-// @version      0.4.1
+// @version      0.4.2
 // @description  Sends POI Analyzer the Wayspots your map has already loaded and saves the candidates you choose as drafts.
 // @description:es Envía a POI Analyzer los Wayspots que ya ha cargado tu mapa y guarda como borrador los candidatos que elijas.
 // @match        https://wayfarer.scopely.com/*
@@ -30,7 +30,7 @@
   // From afar Wayfarer only shows a sample: those views cannot prove that a cell is empty.
   const MAX_SPAN = 0.03;
 
-  const VERSION = '0.4.1';
+  const VERSION = '0.4.2';
 
   const pois = new Map();
   const views = [];
@@ -211,46 +211,111 @@
 
   const isPlace = (p) => Number.isFinite(p?.lat) && Number.isFinite(p?.lng) && Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180;
 
-  /** Your real location: Wayfarer asks for it to save the draft. */
-  function locate() {
-    return new Promise((done, fail) => {
-      const no = () => fail(new Error('location'));
-      setTimeout(no, 20000);
-      navigator.geolocation.getCurrentPosition((p) => done({ lat: p.coords.latitude, lng: p.coords.longitude }), no, {
-        enableHighAccuracy: true,
-        timeout: 15000,
-        maximumAge: 60000,
-      });
-    });
+  /** An error with a code the app understands and the technical reason to show. */
+  const fault = (code, detail) => Object.assign(new Error(detail), { code, detail });
+
+  // Your real location, looked for from the moment the page opens and kept for half an hour.
+  // Asking for it only on the click fails often: computers take long or time out, and a tab in
+  // the background gets no answer. Wayfarer only needs to know that you are within 10 km.
+  const FIX_MS = 30 * 60000;
+  let fix;
+  let geoError = 'no answer';
+  let waiting = [];
+  const watches = {};
+
+  function watchLocation() {
+    if (!navigator.geolocation) {
+      geoError = 'unavailable';
+      return;
+    }
+    // Both at once: the precise one wins, and the approximate one covers for it on computers.
+    for (const precise of [false, true]) {
+      if (watches[precise] !== undefined) continue;
+      watches[precise] = navigator.geolocation.watchPosition(
+        (p) => {
+          navigator.geolocation.clearWatch(watches[precise]);
+          delete watches[precise];
+          if (precise || !fix?.precise || Date.now() - fix.time > FIX_MS) {
+            fix = { lat: p.coords.latitude, lng: p.coords.longitude, time: Date.now(), precise };
+          }
+          waiting.forEach((done) => done());
+          waiting = [];
+        },
+        (e) => (geoError = `${e.code} ${e.message}`.trim()),
+        { enableHighAccuracy: precise, timeout: 15000, maximumAge: precise ? 60000 : FIX_MS },
+      );
+    }
   }
 
-  async function post(path, body) {
+  /** On opening, only if you had already allowed it: nobody is asked before the first draft. */
+  async function warmLocation() {
+    const status = await navigator.permissions?.query({ name: 'geolocation' }).catch(() => undefined);
+    if (status?.state === 'granted') watchLocation();
+  }
+
+  /** Without a location the draft is still requested and Wayfarer decides: it is never made up. */
+  async function locate(notes) {
+    const fresh = () => fix && Date.now() - fix.time < FIX_MS;
+    if (!fresh()) {
+      watchLocation();
+      await new Promise((done) => {
+        waiting.push(done);
+        setTimeout(done, document.hidden ? 3000 : 12000);
+      });
+    }
+    if (fresh()) return fix;
+    notes.push(`geolocation ${geoError}${document.hidden ? ' (hidden tab)' : ''}`);
+    return undefined;
+  }
+
+  async function post(step, path, body) {
     const token = document.cookie.split('; ').find((c) => c.startsWith('XSRF-TOKEN='));
-    const res = await realFetch(path, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-        ...(token ? { 'x-csrf-token': decodeURIComponent(token.slice('XSRF-TOKEN='.length)) } : {}),
-      },
-      body: JSON.stringify(body),
-    });
-    if (res.status === 401 || res.status === 403) throw new Error('login');
-    const data = await res.json();
+    let res, text;
+    try {
+      res = await realFetch.call(window, path, {
+        method: 'POST',
+        credentials: 'same-origin',
+        signal: AbortSignal.timeout(15000),
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          ...(token ? { 'x-csrf-token': decodeURIComponent(token.slice('XSRF-TOKEN='.length)) } : {}),
+        },
+        body: JSON.stringify(body),
+      });
+      text = await res.text();
+    } catch (e) {
+      throw fault('failed', `${step} ${e.name}: ${e.message}`);
+    }
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = undefined;
+    }
+    const said = [data?.code, data?.message, typeof data?.result === 'string' && data.result].filter((x) => typeof x === 'string' && x);
+    const detail = [`${step} HTTP ${res.status}`, data ? '' : 'not JSON', ...said, token ? '' : 'no XSRF cookie'].filter(Boolean).join(' ').slice(0, 200);
     // If Wayfarer asks for a check, it stops here and the user does it on their site.
-    if (data.captcha) throw new Error('captcha');
-    if (!res.ok || data.code !== 'OK') throw new Error('failed');
+    if (data?.captcha) throw fault('captcha', detail);
+    if (res.status === 401) throw fault('login', detail);
+    if (!res.ok || data?.code !== 'OK') throw fault('failed', detail);
     return data.result;
   }
 
-  async function saveDraft({ title, lat, lng }, user) {
-    const at = isPlace(user) ? user : await locate();
-    const id = (await post(`${DRAFT}/create`, {}))?.submissionId;
-    if (!id) throw new Error('failed');
-    const query = new URLSearchParams({ userLat: at.lat, userLng: at.lng });
-    const saved = await post(`${DRAFT}?${query}`, { id, lat, lng, title, description: '', supportingStatement: '' });
-    if (!saved?.poiSubmissionDraft) throw new Error('failed');
+  async function saveDraft({ title, lat, lng }, user, notes) {
+    const at = isPlace(user) ? user : await locate(notes);
+    const id = (await post('create', `${DRAFT}/create`, {}))?.submissionId;
+    if (!id) throw fault('failed', 'create without submissionId');
+    const query = at ? `?${new URLSearchParams({ userLat: at.lat, userLng: at.lng })}` : '';
+    try {
+      const saved = await post('save', `${DRAFT}${query}`, { id, lat, lng, title, description: '', supportingStatement: '' });
+      if (!saved?.poiSubmissionDraft) throw fault('failed', 'save without draft');
+      return saved.poiSubmissionDraft.locationAttested;
+    } catch (e) {
+      // Without a location, the most likely reason for a refusal is precisely that.
+      if (!at && e.code === 'failed') e.code = 'location';
+      throw e;
+    }
   }
 
   function toast(text) {
@@ -268,27 +333,29 @@
   window.addEventListener('message', async (e) => {
     if (e.origin !== APP_ORIGIN || e.data?.type !== 'poi-analyzer:draft') return;
     const { request, draft, user } = e.data;
-    const reply = (type, result) => e.source.postMessage({ type: `poi-analyzer:${type}`, request, result }, APP_ORIGIN);
+    const reply = (type, result, more) => e.source.postMessage({ type: `poi-analyzer:${type}`, request, result, script: VERSION, ...more }, APP_ORIGIN);
     const title = typeof draft?.title === 'string' ? draft.title.trim() : '';
     if (!title || !isPlace(draft)) return reply('draft-result', 'failed');
     if (saving) return reply('draft-result', 'busy');
     saving = true;
     reply('draft-taken');
     const spanish = navigator.language.startsWith('es');
+    const notes = [];
     try {
-      await saveDraft({ title, lat: draft.lat, lng: draft.lng }, user);
+      const attested = await saveDraft({ title, lat: draft.lat, lng: draft.lng }, user, notes);
       toast(spanish ? `Borrador guardado: ${title}. Ya puedes volver a POI Analyzer.` : `Draft saved: ${title}. You can go back to POI Analyzer.`);
-      reply('draft-result', 'ok');
+      reply('draft-result', 'ok', { attested });
     } catch (err) {
       console.warn('POI Analyzer could not save the draft', err);
-      const known = ['location', 'login', 'captcha'].includes(err.message);
-      toast(spanish ? 'No se ha guardado el borrador. Vuelve a POI Analyzer para ver el motivo.' : 'The draft was not saved. Go back to POI Analyzer to see why.');
-      reply('draft-result', known ? err.message : 'failed');
+      const detail = [err.detail ?? String(err), ...notes].join(' · ');
+      toast(`${spanish ? 'No se ha guardado el borrador' : 'The draft was not saved'}: ${detail} (${VERSION})`);
+      reply('draft-result', err.detail ? err.code : 'failed', { detail });
     } finally {
       saving = false;
     }
   });
-  const ready = () => window.opener?.postMessage({ type: 'poi-analyzer:wayfarer-ready' }, APP_ORIGIN);
+  const ready = () => window.opener?.postMessage({ type: 'poi-analyzer:wayfarer-ready', script: VERSION }, APP_ORIGIN);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready);
   else ready();
+  void warmLocation();
 })();
