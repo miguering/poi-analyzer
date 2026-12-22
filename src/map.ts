@@ -30,6 +30,15 @@ const raster = (tiles: string[], attribution: string, maxzoom: number, tileSize 
 });
 const OSM_CREDIT = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
 
+/** Esri pide que su nombre aparezca junto al de quienes aportan las imágenes. */
+const creditEsri = (sources: StyleSpecification['sources']) =>
+  Object.fromEntries(
+    Object.entries(sources).map(([id, source]) => {
+      const credit = 'attribution' in source && source.attribution ? ` | ${source.attribution}` : '';
+      return [id, { ...source, attribution: `Powered by <a href="https://www.esri.com">Esri</a>${credit}` }];
+    }),
+  ) as StyleSpecification['sources'];
+
 /** `lines` dice si las celdas y rótulos deben ser claros para leerse encima. */
 function basemapStyle(s: Settings): { style: string | StyleSpecification; lines: 'light' | 'dark' } {
   const id = s.basemap === 'auto' ? (isDark(s.theme) ? 'dark' : 'light') : s.basemap;
@@ -170,7 +179,7 @@ export class MapView {
     this.map.setStyle(style, {
       diff: false,
       // Los rótulos de la app necesitan esta fuente, que el estilo de Esri no garantiza.
-      transformStyle: (_, next) => (settings.basemap === 'satellite' ? { ...next, glyphs: GLYPHS } : next),
+      transformStyle: (_, next) => (settings.basemap === 'satellite' ? { ...next, glyphs: GLYPHS, sources: creditEsri(next.sources) } : next),
     });
   }
 
