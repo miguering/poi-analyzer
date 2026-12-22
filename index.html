@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>POI Analyzer</title>
+    <meta name="description" content="Encuentra candidatos a Wayspot y las celdas donde caben poképaradas y gimnasios." />
+    <meta name="theme-color" content="#14342f" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <div id="map" aria-label="Mapa"></div>
+    <form id="search" role="search">
+      <input type="search" name="q" placeholder="Buscar ciudad o dirección" aria-label="Buscar ciudad o dirección" autocomplete="off" />
+      <button type="submit">Buscar</button>
+    </form>
+    <div id="tools">
+      <button id="basemap" type="button" aria-pressed="false">Satélite</button>
+      <button id="marking" type="button" aria-pressed="false">Marcar</button>
+    </div>
+    <div id="notice" role="status" hidden></div>
+    <aside id="panel" data-size="half">
+      <button id="handle" type="button" aria-label="Ampliar o reducir el panel"></button>
+      <div id="content"></div>
+    </aside>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

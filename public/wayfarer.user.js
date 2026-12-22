@@ -1,0 +1,131 @@
+// ==UserScript==
+// @name         POI Analyzer: captura de Wayfarer
+// @namespace    poi-analyzer
+// @version      0.1.0
+// @description  Envía a POI Analyzer los Wayspots que el mapa de Wayfarer ya ha cargado en tu navegador.
+// @match        https://wayfarer.scopely.com/*
+// @run-at       document-start
+// @grant        none
+// ==/UserScript==
+
+/*
+ * Solo escucha las respuestas que la propia página pide mientras mueves el mapa.
+ * No hace peticiones a Wayfarer, no lee cookies y no envía nada hasta que pulsas el botón.
+ * Aviso: las condiciones de Scopely prohíben extraer su contenido. Úsalo bajo tu responsabilidad.
+ */
+(() => {
+  'use strict';
+  const APP = 'https://miguering.github.io/poi-analyzer/';
+  const ENDPOINT = '/api/v1/vault/mapview/gcs';
+  // De lejos, Wayfarer enseña solo una muestra: esas vistas no sirven para dar una celda por vacía.
+  const MAX_SPAN = 0.06;
+
+  const pois = new Map();
+  const views = [];
+  let button;
+
+  const typeOf = (gmo) => {
+    const entities = (gmo || [])
+      .filter((g) => String(g.gameBrand).toUpperCase() === 'HOLOHOLO')
+      .map((g) => String(g.entity).toUpperCase());
+    if (entities.some((e) => e.includes('GYM'))) return 'gym';
+    if (entities.some((e) => e.includes('STOP'))) return 'stop';
+    if (entities.some((e) => e.includes('POWER'))) return 'powerspot';
+    return 'wayspot';
+  };
+
+  const pair = (s) => (s || '').replace(/[()\s]/g, '').split(',').map(Number);
+
+  function capture(url, text) {
+    try {
+      const u = new URL(url, location.href);
+      if (u.pathname !== ENDPOINT) return;
+      const data = JSON.parse(text)?.result?.data;
+      if (!Array.isArray(data)) return;
+      for (const p of data.flatMap((c) => c.pois || [])) {
+        if (!p.poiId || !Number.isFinite(p.latE6) || !Number.isFinite(p.lngE6)) continue;
+        pois.set(p.poiId, {
+          id: p.poiId,
+          title: p.title || 'Sin nombre',
+          lat: p.latE6 / 1e6,
+          lng: p.lngE6 / 1e6,
+          type: typeOf(p.gmo),
+        });
+      }
+      const [north, east] = pair(u.searchParams.get('ne'));
+      const [south, west] = pair(u.searchParams.get('sw'));
+      if ([north, east, south, west].every(Number.isFinite) && north - south <= MAX_SPAN) {
+        views.push({ south, west, north, east });
+      }
+      render();
+    } catch (e) {
+      console.warn('POI Analyzer no entendió la respuesta', e);
+    }
+  }
+
+  const realFetch = window.fetch;
+  window.fetch = async function (...args) {
+    const res = await realFetch.apply(this, args);
+    const url = args[0] instanceof Request ? args[0].url : String(args[0]);
+    if (url.includes(ENDPOINT)) res.clone().text().then((t) => capture(url, t), () => {});
+    return res;
+  };
+
+  const realOpen = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+    if (String(url).includes(ENDPOINT)) {
+      this.addEventListener('load', () => {
+        const body = this.responseType === 'json' ? JSON.stringify(this.response) : this.response;
+        if (typeof body === 'string') capture(String(url), body);
+      });
+    }
+    return realOpen.call(this, method, url, ...rest);
+  };
+
+  const payload = () => ({ pois: [...pois.values()], views });
+
+  function download() {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(payload())], { type: 'application/json' }));
+    a.download = 'wayfarer-pois.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+
+  function send() {
+    const origin = new URL(APP).origin;
+    const app = window.open(`${APP}#recibir`, 'poi-analyzer');
+    let done = false;
+    const onMessage = (e) => {
+      if (e.origin !== origin) return;
+      if (e.data?.type === 'poi-analyzer:ready') {
+        e.source.postMessage({ type: 'poi-analyzer:pois', capture: payload() }, origin);
+      }
+      if (e.data?.type === 'poi-analyzer:ok') {
+        done = true;
+        window.removeEventListener('message', onMessage);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    // Si el navegador corta la comunicación entre pestañas, queda el archivo.
+    setTimeout(() => {
+      window.removeEventListener('message', onMessage);
+      if (!done) download();
+    }, app ? 15000 : 0);
+  }
+
+  function render() {
+    if (!document.body) return;
+    if (!button) {
+      button = document.createElement('button');
+      button.type = 'button';
+      button.style.cssText =
+        'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:99999;padding:12px 18px;' +
+        'border:0;border-radius:10px;background:#ffc145;color:#14342f;font:600 15px system-ui;' +
+        'box-shadow:0 4px 16px #0006;cursor:pointer';
+      button.addEventListener('click', send);
+      document.body.append(button);
+    }
+    button.textContent = `Enviar ${pois.size} POIs a POI Analyzer`;
+  }
+})();

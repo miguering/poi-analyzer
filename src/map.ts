@@ -1,0 +1,318 @@
+import {
+  GeolocateControl,
+  Map as MapLibre,
+  NavigationControl,
+  ScaleControl,
+  setWorkerUrl,
+  type GeoJSONSource,
+  type LngLatLike,
+  type StyleSpecification,
+} from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+import type { Candidate, CellSummary } from './analysis';
+import { gymReachable } from './analysis';
+import { cellCenter, cellRing, parseKey, type Bounds, type LatLng } from './s2';
+import type { Mark, Poi } from './store';
+
+setWorkerUrl(new URL(workerUrl, location.href).href);
+
+const STREETS = 'https://tiles.openfreemap.org/styles/positron';
+const SATELLITE: StyleSpecification = {
+  version: 8,
+  glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+  sources: {
+    pnoa: {
+      type: 'raster',
+      tileSize: 256,
+      maxzoom: 19,
+      attribution: 'PNOA © <a href="https://www.ign.es">IGN España</a>',
+      tiles: [
+        'https://www.ign.es/wmts/pnoa-ma?service=WMTS&request=GetTile&version=1.0.0&layer=OI.OrthoimageCoverage' +
+          '&style=default&format=image/jpeg&tilematrixset=GoogleMapsCompatible&tilematrix={z}&tilerow={y}&tilecol={x}',
+      ],
+    },
+  },
+  layers: [{ id: 'pnoa', type: 'raster', source: 'pnoa' }],
+};
+
+const SOURCES = ['l14', 'l14-label', 'l17', 'candidates', 'pois', 'selected'] as const;
+type SourceId = (typeof SOURCES)[number];
+type Data = GeoJSON.FeatureCollection;
+
+const collection = (features: GeoJSON.Feature[]): Data => ({ type: 'FeatureCollection', features });
+const point = (p: LatLng, properties: GeoJSON.GeoJsonProperties): GeoJSON.Feature => ({
+  type: 'Feature',
+  geometry: { type: 'Point', coordinates: [p.lng, p.lat] },
+  properties,
+});
+const polygon = (key: string, properties: GeoJSON.GeoJsonProperties): GeoJSON.Feature => ({
+  type: 'Feature',
+  geometry: { type: 'Polygon', coordinates: [cellRing(parseKey(key))] },
+  properties,
+});
+
+const POI_COLORS = { stop: '#1677d2', gym: '#d63b2f', powerspot: '#b02a9c', wayspot: '#6b7780' };
+
+/** Los existentes son rombos y los candidatos círculos: se distinguen sin depender del color. */
+function diamond(color: string): ImageData {
+  const size = 44;
+  const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size });
+  const g = canvas.getContext('2d')!;
+  g.translate(size / 2, size / 2);
+  g.rotate(Math.PI / 4);
+  g.fillStyle = '#fff';
+  g.fillRect(-14, -14, 28, 28);
+  g.fillStyle = color;
+  g.fillRect(-10, -10, 20, 20);
+  return g.getImageData(0, 0, size, size);
+}
+
+export type Hit = { kind: 'candidate' | 'poi'; id: string } | { kind: 'point'; at: LatLng };
+
+export class MapView {
+  readonly map: MapLibre;
+  private readonly data = new Map<SourceId, Data>(SOURCES.map((s) => [s, collection([])]));
+  private satellite = false;
+
+  constructor(start: { center: LngLatLike; zoom: number }, onMove: () => void, onHit: (hit: Hit) => void) {
+    this.map = new MapLibre({
+      container: 'map',
+      style: STREETS,
+      ...start,
+      hash: 'mapa',
+      maxZoom: 20,
+      dragRotate: false,
+      pitchWithRotate: false,
+      attributionControl: { compact: true, customAttribution: 'Candidatos © colaboradores de OpenStreetMap' },
+    });
+    this.map.touchZoomRotate.disableRotation();
+    this.map.addControl(new NavigationControl({ showCompass: false }), 'top-right');
+    this.map.addControl(
+      new GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true }),
+      'top-right',
+    );
+    this.map.addControl(new ScaleControl(), 'bottom-right');
+    this.map.on('style.load', () => this.addLayers());
+    this.map.on('moveend', onMove);
+    this.map.once('load', onMove);
+    this.map.on('click', (e) => {
+      const r = matchMedia('(pointer: coarse)').matches ? 16 : 7;
+      const layers = ['pois', 'candidates'].filter((l) => this.map.getLayer(l));
+      const found = this.map.queryRenderedFeatures(
+        [
+          [e.point.x - r, e.point.y - r],
+          [e.point.x + r, e.point.y + r],
+        ],
+        { layers },
+      );
+      let best: { d: number; hit: Hit } | undefined;
+      for (const f of found) {
+        const p = this.map.project((f.geometry as GeoJSON.Point).coordinates as [number, number]);
+        const d = Math.hypot(p.x - e.point.x, p.y - e.point.y);
+        const kind = f.layer.id === 'pois' ? 'poi' : 'candidate';
+        if (!best || d < best.d) best = { d, hit: { kind, id: String(f.properties.id) } };
+      }
+      const { lat, lng } = e.lngLat.wrap();
+      onHit(best?.hit ?? { kind: 'point', at: { lat, lng } });
+    });
+  }
+
+  get bounds(): Bounds {
+    const b = this.map.getBounds();
+    return { south: b.getSouth(), west: b.getWest(), north: b.getNorth(), east: b.getEast() };
+  }
+  get zoom(): number {
+    return this.map.getZoom();
+  }
+
+  toggleSatellite(): boolean {
+    this.satellite = !this.satellite;
+    this.map.setStyle(this.satellite ? SATELLITE : STREETS, { diff: false });
+    return this.satellite;
+  }
+
+  goTo(p: LatLng, zoom = Math.max(this.zoom, 17)): void {
+    const sheet = matchMedia('(max-width: 760px)').matches;
+    this.map.easeTo({ center: p, zoom, offset: [0, sheet ? -innerHeight * 0.2 : 0] });
+  }
+
+  private set(id: SourceId, features: GeoJSON.Feature[]): void {
+    const data = collection(features);
+    this.data.set(id, data);
+    this.map.getSource<GeoJSONSource>(id)?.setData(data);
+  }
+
+  drawCells(l14: CellSummary[], l17: { key: string; occupied: boolean }[]): void {
+    this.set(
+      'l14',
+      l14.map((s) => {
+        const known = s.reviewed || s.count > 0;
+        const heat = !known || !s.missing ? 0 : s.missing === 1 ? 2 : gymReachable(s) ? 1 : 0;
+        return polygon(s.l14, { heat });
+      }),
+    );
+    this.set(
+      'l14-label',
+      l14.map((s) => {
+        const text = !s.missing
+          ? `${s.count} · completa`
+          : s.reviewed
+            ? `${s.count} · ${s.missing === 1 ? 'falta 1' : `faltan ${s.missing}`}`
+            : s.count
+              ? `${s.count} · sin revisar`
+              : 'sin revisar';
+        return point(cellCenter(parseKey(s.l14)), { text, reviewed: s.reviewed });
+      }),
+    );
+    this.set(
+      'l17',
+      l17.map(({ key, occupied }) => polygon(key, { occupied })),
+    );
+  }
+
+  drawCandidates(list: Candidate[], marks: Map<string, Mark>, isOccupied: (l17: string) => boolean): void {
+    this.set(
+      'candidates',
+      list.map((c) =>
+        point(c, {
+          id: c.id,
+          title: c.title,
+          level: c.verdict.level,
+          rank: { alta: 3, media: 2, baja: 1, no: 0 }[c.verdict.level],
+          mark: marks.get(c.id) ?? '',
+          blocked: isOccupied(c.l17),
+        }),
+      ),
+    );
+  }
+
+  drawPois(pois: Poi[]): void {
+    this.set(
+      'pois',
+      pois.map((p) => point(p, { id: p.id, title: p.title, type: p.type })),
+    );
+  }
+
+  select(cell: string | undefined, at?: LatLng): void {
+    this.set('selected', [...(cell ? [polygon(cell, {})] : []), ...(at ? [point(at, {})] : [])]);
+  }
+
+  private addLayers(): void {
+    const m = this.map;
+    for (const [type, color] of Object.entries(POI_COLORS)) {
+      if (!m.hasImage(`poi-${type}`)) m.addImage(`poi-${type}`, diamond(color), { pixelRatio: 2 });
+    }
+    for (const id of SOURCES) if (!m.getSource(id)) m.addSource(id, { type: 'geojson', data: this.data.get(id)! });
+    const line = this.satellite ? '#ffffff' : '#14342f';
+    const halo = this.satellite ? '#14342f' : '#ffffff';
+    const font = ['Noto Sans Bold'];
+
+    m.addLayer({
+      id: 'l14-fill',
+      type: 'fill',
+      source: 'l14',
+      paint: { 'fill-color': '#ffc145', 'fill-opacity': ['match', ['get', 'heat'], 2, 0.34, 1, 0.14, 0] },
+    });
+    m.addLayer({
+      id: 'l17-fill',
+      type: 'fill',
+      source: 'l17',
+      filter: ['get', 'occupied'],
+      paint: { 'fill-color': '#1677d2', 'fill-opacity': 0.2 },
+    });
+    m.addLayer({
+      id: 'l17-line',
+      type: 'line',
+      source: 'l17',
+      minzoom: 15,
+      paint: { 'line-color': line, 'line-width': 0.8, 'line-opacity': ['interpolate', ['linear'], ['zoom'], 15, 0.2, 17, 0.5] },
+    });
+    m.addLayer({
+      id: 'l14-line',
+      type: 'line',
+      source: 'l14',
+      paint: { 'line-color': line, 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1, 17, 3.5] },
+    });
+    m.addLayer({
+      id: 'candidates',
+      type: 'circle',
+      source: 'candidates',
+      layout: { 'circle-sort-key': ['get', 'rank'] },
+      paint: {
+        'circle-color': ['match', ['get', 'level'], 'alta', '#0b8f6a', 'media', '#e08a00', 'no', '#b8483f', '#7b8a94'],
+        'circle-radius': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          14,
+          ['match', ['get', 'level'], 'alta', 4, 'media', 3, 2],
+          18,
+          ['match', ['get', 'level'], 'alta', 10, 'media', 8.5, 6.5],
+        ],
+        'circle-stroke-color': ['match', ['get', 'mark'], 'pendiente', '#ffc145', 'propuesto', '#1677d2', '#ffffff'],
+        'circle-stroke-width': ['case', ['!=', ['get', 'mark'], ''], 3.5, 1.2],
+        'circle-opacity': ['case', ['any', ['get', 'blocked'], ['==', ['get', 'mark'], 'descartado']], 0.35, 1],
+      },
+    });
+    m.addLayer({
+      id: 'pois',
+      type: 'symbol',
+      source: 'pois',
+      layout: {
+        'icon-image': ['concat', 'poi-', ['get', 'type']],
+        'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.4, 17, 1.1],
+        'icon-allow-overlap': true,
+        'icon-ignore-placement': true,
+      },
+    });
+    m.addLayer({
+      id: 'titles',
+      type: 'symbol',
+      source: 'candidates',
+      minzoom: 17,
+      filter: ['>=', ['get', 'rank'], 2],
+      layout: {
+        'text-field': ['get', 'title'],
+        'text-font': font,
+        'text-size': 12,
+        'text-anchor': 'top',
+        'text-offset': [0, 1],
+        'text-max-width': 9,
+        'text-optional': true,
+      },
+      paint: { 'text-color': line, 'text-halo-color': halo, 'text-halo-width': 1.6 },
+    });
+    m.addLayer({
+      id: 'l14-label',
+      type: 'symbol',
+      source: 'l14-label',
+      minzoom: 13,
+      layout: { 'text-field': ['get', 'text'], 'text-font': font, 'text-size': 14, 'text-allow-overlap': true },
+      paint: {
+        'text-color': line,
+        'text-halo-color': halo,
+        'text-halo-width': 2.2,
+        'text-opacity': ['case', ['get', 'reviewed'], 1, 0.65],
+      },
+    });
+    m.addLayer({
+      id: 'selected-line',
+      type: 'line',
+      source: 'selected',
+      paint: { 'line-color': '#c2187a', 'line-width': 3.5 },
+    });
+    m.addLayer({
+      id: 'selected-ring',
+      type: 'circle',
+      source: 'selected',
+      filter: ['==', ['geometry-type'], 'Point'],
+      paint: {
+        'circle-radius': 15,
+        'circle-color': 'rgba(0,0,0,0)',
+        'circle-stroke-color': '#c2187a',
+        'circle-stroke-width': 3.5,
+      },
+    });
+  }
+}
