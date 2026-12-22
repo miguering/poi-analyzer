@@ -18,6 +18,10 @@ npm run build
 
 Es una web estática, sin servidor propio: TypeScript, Vite y MapLibre GL.
 
+## Claves de mapas
+
+`VITE_CARTO_KEY` y `VITE_ESRI_KEY` se ponen al compilar, desde los secretos `CARTO_KEY` y `ESRI_KEY` del repositorio. Llegan al navegador, así que deben estar restringidas al dominio de la app. Sin clave, su capa no aparece.
+
 ## Idiomas
 
 Los textos se escriben en español con `t('...')` y su traducción inglesa va en `src/en.ts`. Las pruebas fallan si falta alguna.
@@ -39,10 +43,10 @@ Desde cada punto se puede guardar un borrador en Wayfarer. La app se lo pide al 
 ## Límites
 
 - Las reglas de celdas y nodos energéticos son observaciones de la comunidad, no reglas oficiales.
-- El mapa Voyager necesita una clave gratuita de CARTO, que cada usuario pone en su navegador.
-- La imagen de satélite es la del IGN y solo cubre España.
+- Las capas Voyager (CARTO) y Satélite (Esri) usan claves con cupo mensual. La de Esri caduca como máximo al año y hay que renovarla.
+- La ortofoto del IGN solo cubre España.
 - Los datos no se sincronizan entre dispositivos: hay que exportar e importar el archivo. La ruta sí se puede pasar con un enlace.
 
 ## Datos
 
-© colaboradores de OpenStreetMap (ODbL). Mapa base de OpenFreeMap y OpenMapTiles. Ortofoto PNOA del IGN.
+© colaboradores de OpenStreetMap (ODbL). Mapa base de OpenFreeMap y OpenMapTiles. Voyager de CARTO. Satélite de Esri. Ortofoto PNOA del IGN.

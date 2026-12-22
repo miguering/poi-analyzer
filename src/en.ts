@@ -2,7 +2,6 @@
 export const en: Record<string, string> = {
   // Interfaz
   ' con tu sesión y recorre la zona de cerca.': ' while signed in, and pan around the area zoomed in.',
-  ' y pégala aquí. Se guarda solo en este navegador.': ' and paste it here. It is stored only in this browser.',
   '. En móvil funciona con Firefox para Android.': '. On mobile it works with Firefox for Android.',
   'Abre el ': 'Open the ',
   'Acércate en el mapa para ver las celdas de la zona.': 'Zoom in on the map to see the cells in this area.',
@@ -26,7 +25,6 @@ export const en: Record<string, string> = {
   'Celda sin revisar': 'Cell not reviewed',
   Celdas: 'Cells',
   'Celdas L14 en pantalla, primero las que tienen más cerca un gimnasio.': 'L14 cells on screen, closest to a new gym first.',
-  'Clave de CARTO': 'CARTO key',
   'Copia y traspaso': 'Backup and transfer',
   'Cómo llegar': 'Directions',
   'Daría poképarada y un gimnasio nuevo': 'Would add a PokéStop and a new gym',
@@ -84,11 +82,9 @@ export const en: Record<string, string> = {
   'Tampoco parece apto para nodo energético, que necesita unos {m} m de separación.': 'It does not look suitable for a Power Spot either, which needs about {m} m of separation.',
   'Toca las celdas pequeñas que ya tengan poképarada o gimnasio': 'Tap the small cells that already have a PokéStop or gym',
   'Traerlos de Wayfarer': 'Bring them from Wayfarer',
-  'Usar Voyager': 'Use Voyager',
   'Ver en OpenStreetMap': 'View on OpenStreetMap',
   'Ver su celda': 'View its cell',
   'Ver su celda →': 'View its cell →',
-  'Voyager es de CARTO y necesita una clave gratuita. Pídela en': 'Voyager is made by CARTO and needs a free key. Request one at',
   'Ya tiene los tres gimnasios posibles': 'It already has all three possible gyms',
   'celda libre': 'free cell',
   'celda ocupada': 'cell taken',
@@ -119,7 +115,9 @@ export const en: Record<string, string> = {
   Color: 'Colour',
   OpenStreetMap: 'OpenStreetMap',
   Voyager: 'Voyager',
-  'Satélite (España)': 'Satellite (Spain)',
+  Satélite: 'Satellite',
+  'Ortofoto (España)': 'Aerial photo (Spain)',
+  'Esa capa no está disponible ahora. Se usa la normal.': 'That layer is unavailable right now. Using the standard one.',
 
   // Tipos y marcas
   Poképarada: 'PokéStop',

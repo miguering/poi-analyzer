@@ -13,7 +13,7 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import type { Candidate, CellSummary } from './analysis';
 import { gymReachable } from './analysis';
 import { t } from './i18n';
-import { isDark, type Settings } from './settings';
+import { isDark, KEYS, type Settings } from './settings';
 import { cellCenter, cellRing, parseKey, type Bounds, type LatLng } from './s2';
 import type { Stop } from './route';
 import type { Mark, Poi } from './store';
@@ -21,9 +21,10 @@ import type { Mark, Poi } from './store';
 setWorkerUrl(new URL(workerUrl, location.href).href);
 
 const OPENFREEMAP = 'https://tiles.openfreemap.org';
+const GLYPHS = `${OPENFREEMAP}/fonts/{fontstack}/{range}.pbf`;
 const raster = (tiles: string[], attribution: string, maxzoom: number, tileSize = 256): StyleSpecification => ({
   version: 8,
-  glyphs: `${OPENFREEMAP}/fonts/{fontstack}/{range}.pbf`,
+  glyphs: GLYPHS,
   sources: { base: { type: 'raster', tiles, tileSize, maxzoom, attribution } },
   layers: [{ id: 'base', type: 'raster', source: 'base' }],
 });
@@ -40,13 +41,18 @@ function basemapStyle(s: Settings): { style: string | StyleSpecification; lines:
     case 'osm':
       return { style: raster(['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], OSM_CREDIT, 19), lines: 'dark' };
     case 'voyager': {
-      const key = encodeURIComponent(s.cartoKey);
+      const key = encodeURIComponent(KEYS.carto);
       const tiles = ['a', 'b', 'c', 'd'].map(
         (h) => `https://${h}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png?key=${key}`,
       );
       return { style: raster(tiles, `${OSM_CREDIT} © <a href="https://carto.com/attributions">CARTO</a>`, 20), lines: 'dark' };
     }
-    case 'satellite': {
+    case 'satellite':
+      return {
+        style: `https://basemapstyles-api.arcgis.com/arcgis/rest/services/styles/v2/styles/arcgis/imagery/standard?token=${encodeURIComponent(KEYS.esri)}`,
+        lines: 'light',
+      };
+    case 'pnoa': {
       const tiles = [
         'https://www.ign.es/wmts/pnoa-ma?service=WMTS&request=GetTile&version=1.0.0&layer=OI.OrthoimageCoverage' +
           '&style=default&format=image/jpeg&tilematrixset=GoogleMapsCompatible&tilematrix={z}&tilerow={y}&tilecol={x}',
@@ -95,14 +101,13 @@ export type Hit = { kind: 'candidate' | 'poi' | 'stop'; id: string } | { kind: '
 export class MapView {
   readonly map: MapLibre;
   private readonly data = new Map<SourceId, Data>(SOURCES.map((s) => [s, collection([])]));
-  private lines: 'light' | 'dark';
+  private lines: 'light' | 'dark' = 'dark';
+  /** El mapa base actual depende de una clave que puede fallar. */
+  private keyed = false;
 
-  constructor(settings: Settings, start: { center: LngLatLike; zoom: number }, onMove: () => void, onHit: (hit: Hit) => void) {
-    const { style, lines } = basemapStyle(settings);
-    this.lines = lines;
+  constructor(settings: Settings, start: { center: LngLatLike; zoom: number }, onMove: () => void, onHit: (hit: Hit) => void, onBasemapDenied: () => void) {
     this.map = new MapLibre({
       container: 'map',
-      style,
       ...start,
       hash: 'mapa',
       maxZoom: 20,
@@ -119,6 +124,15 @@ export class MapView {
     this.map.addControl(new ScaleControl(), 'bottom-right');
     this.map.on('style.load', () => this.addLayers());
     this.map.on('moveend', onMove);
+    // Clave caducada, sin cupo o usada desde otro dominio: se vuelve al mapa normal.
+    this.map.on('error', ({ error }) => {
+      const { status, url } = error as Error & { status?: number; url?: string };
+      if (this.keyed && status && [401, 403, 429].includes(status) && /arcgis\.com|cartocdn\.com/.test(url ?? '')) {
+        this.keyed = false;
+        onBasemapDenied();
+      }
+    });
+    this.setBasemap(settings);
     this.map.on('click', (e) => {
       const r = matchMedia('(pointer: coarse)').matches ? 16 : 7;
       const layers = ['pois', 'candidates', 'route'].filter((l) => this.map.getLayer(l));
@@ -152,7 +166,12 @@ export class MapView {
   setBasemap(settings: Settings): void {
     const { style, lines } = basemapStyle(settings);
     this.lines = lines;
-    this.map.setStyle(style, { diff: false });
+    this.keyed = settings.basemap === 'satellite' || settings.basemap === 'voyager';
+    this.map.setStyle(style, {
+      diff: false,
+      // Los rótulos de la app necesitan esta fuente, que el estilo de Esri no garantiza.
+      transformStyle: (_, next) => (settings.basemap === 'satellite' ? { ...next, glyphs: GLYPHS } : next),
+    });
   }
 
   goTo(p: LatLng, zoom = Math.max(this.zoom, 17)): void {

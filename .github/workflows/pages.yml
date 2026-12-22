@@ -22,6 +22,16 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+        env:
+          VITE_CARTO_KEY: ${{ secrets.CARTO_KEY }}
+          VITE_ESRI_KEY: ${{ secrets.ESRI_KEY }}
+      - name: Avisar si falta alguna clave de mapas
+        env:
+          CARTO_KEY: ${{ secrets.CARTO_KEY }}
+          ESRI_KEY: ${{ secrets.ESRI_KEY }}
+        run: |
+          [ -n "$CARTO_KEY" ] || echo "::warning::Falta CARTO_KEY: no se ofrece Voyager"
+          [ -n "$ESRI_KEY" ] || echo "::warning::Falta ESRI_KEY: no se ofrece Satélite"
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

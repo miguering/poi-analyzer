@@ -52,7 +52,10 @@ const store = new Store(
   () => refresh(),
   () => flash(t('No queda espacio en el navegador. Exporta tus datos para no perderlos.')),
 );
-const view = new MapView(settings, { center: START, zoom: 15 }, onMove, onHit);
+const view = new MapView(settings, { center: START, zoom: 15 }, onMove, onHit, () => {
+  flash(t('Esa capa no está disponible ahora. Se usa la normal.'));
+  change({ basemap: 'auto' });
+});
 const places = new PlaceLoader(
   (list) => {
     for (const p of list) candidates.set(p.id, toCandidate(p));
@@ -666,29 +669,15 @@ function choices<K extends string>(id: string, names: Record<K, string>, current
 const translated = <K extends string>(names: Record<K, string>) =>
   Object.fromEntries(Object.entries<string>(names).map(([k, v]) => [k, t(v)])) as Record<K, string>;
 
-let askingKey = false;
 function renderSettings(): void {
   const focused = document.activeElement?.id;
-  const key = h('input', { id: 'carto-key', class: 'field', autocomplete: 'off', placeholder: t('Clave de CARTO'), 'aria-label': t('Clave de CARTO'), value: settings.cartoKey }) as HTMLInputElement;
   const pickMap = (k: BasemapId) => {
-    askingKey = k === 'voyager';
-    if (k === 'voyager' && !settings.cartoKey) return renderSettings();
-    if (k === 'satellite') flash(t('La imagen aérea es del IGN y solo cubre España.'));
+    if (k === 'pnoa') flash(t('La imagen aérea es del IGN y solo cubre España.'));
     change({ basemap: k });
   };
   settingsPanel.replaceChildren(
     h('h3', {}, t('Mapa')),
     choices<BasemapId>('map', translated(BASEMAPS), settings.basemap, pickMap),
-    ...(askingKey
-      ? [
-          h('p', { class: 'small' }, t('Voyager es de CARTO y necesita una clave gratuita. Pídela en'), ' ', link('https://carto.com/basemaps/apikey', 'carto.com'), t(' y pégala aquí. Se guarda solo en este navegador.')),
-          key,
-          h('div', { class: 'actions' }, h('button', { type: 'button', id: 'save-key', onclick: () => {
-            const cartoKey = key.value.trim();
-            if (cartoKey) change({ cartoKey, basemap: 'voyager' });
-          } }, t('Usar Voyager'))),
-        ]
-      : []),
     h('h3', {}, t('Modo')),
     choices<Theme>('theme', translated(THEMES), settings.theme, (theme) => change({ theme })),
     h('h3', {}, t('Idioma')),
