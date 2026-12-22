@@ -93,6 +93,16 @@ const polygon = (key: string, properties: GeoJSON.GeoJsonProperties): GeoJSON.Fe
 const HEAT: ExpressionSpecification = ['match', ['get', 'heat'], 2, '#d9544d', '#f0a81c'];
 const poiSize = (k: number): ExpressionSpecification => ['match', ['get', 'type'], 'gym', k * 1.15, 'stop', k, 'powerspot', k * 0.75, k * 0.55];
 
+const stroke = (low: number): ExpressionSpecification => ['case', ['!=', ['get', 'mark'], ''], 3.5, ['==', ['get', 'level'], 'low'], low, 1.2];
+const opacity = (low: number): ExpressionSpecification => [
+  'case',
+  ['any', ['get', 'blocked'], ['==', ['get', 'mark'], 'discarded']],
+  0.35,
+  ['==', ['get', 'level'], 'low'],
+  low,
+  1,
+];
+
 export const POI_COLORS: Record<PoiType, string> = { stop: '#1677d2', gym: '#d63b2f', powerspot: '#b02a9c', wayspot: '#6b7780' };
 
 /** Existing POIs are diamonds and candidates are circles: told apart without relying on colour. */
@@ -172,6 +182,8 @@ export class MapView {
         const p = this.map.project((f.geometry as GeoJSON.Point).coordinates as [number, number]);
         const d = Math.hypot(p.x - e.point.x, p.y - e.point.y);
         const kind = f.layer.id === 'pois' ? 'poi' : f.layer.id === 'route' ? 'stop' : 'candidate';
+        // While they are specks, only a precise tap picks a doubtful one: the rest and the cells come first.
+        if (kind === 'candidate' && f.properties.level === 'low' && !f.properties.mark && this.zoom < 16.5 && d > 5) continue;
         if (!best || d < best.d) best = { d, hit: { kind, id: String(f.properties.id) } };
       }
       const { lat, lng } = e.lngLat.wrap();
@@ -340,13 +352,16 @@ export class MapView {
           ['linear'],
           ['zoom'],
           14,
-          ['match', ['get', 'level'], 'high', 4, 'medium', 3, 2],
+          ['match', ['get', 'level'], 'high', 4, 'medium', 3, 1.4],
+          16,
+          ['match', ['get', 'level'], 'high', 7, 'medium', 5.75, 3],
           18,
           ['match', ['get', 'level'], 'high', 10, 'medium', 8.5, 6.5],
         ],
         'circle-stroke-color': ['match', ['get', 'mark'], 'pending', '#ffc145', 'proposed', '#1677d2', '#ffffff'],
-        'circle-stroke-width': ['case', ['!=', ['get', 'mark'], ''], 3.5, 1.2],
-        'circle-opacity': ['case', ['any', ['get', 'blocked'], ['==', ['get', 'mark'], 'discarded']], 0.35, 1],
+        // The doubtful ones start as faint specks, so as not to cover the rest, and gain presence up close.
+        'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 15, stroke(0), 17, stroke(1.2)],
+        'circle-opacity': ['interpolate', ['linear'], ['zoom'], 14.5, opacity(0.55), 17, opacity(1)],
       },
     });
     m.addLayer({

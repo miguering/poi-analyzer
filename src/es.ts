@@ -130,7 +130,7 @@ export const es: Record<string, string> = {
   'Load missing candidates': 'Cargar los candidatos que faltan',
   'Good candidates': 'Candidatos buenos',
   'Possible candidates': 'Candidatos posibles',
-  'Doubtful candidates, up close': 'Candidatos dudosos, de cerca',
+  'Doubtful candidates': 'Candidatos dudosos',
   'Not eligible': 'No aptos',
 
   'City or address': 'Ciudad o dirección',

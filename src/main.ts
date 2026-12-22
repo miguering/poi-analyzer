@@ -20,8 +20,8 @@ type Tab = 'candidates' | 'cells' | 'favourites' | 'show' | 'layer' | 'load' | '
 type Detail = { kind: 'candidate' | 'poi' | 'stop'; id: string } | { kind: 'cell'; l17: string; at: LatLng };
 
 const MIN_LOAD_ZOOM = 14;
-/** There are thousands of doubtful ones: from further away they would cover everything else. */
-const DOUBTFUL_ZOOM = 17;
+/** There are thousands of doubtful ones: from further away they are only noise. */
+const DOUBTFUL_ZOOM = 14.5;
 const LIST_MAX = 120;
 const MAX_RETRIES = 3;
 
@@ -663,7 +663,7 @@ const SHOW: { id: string; name: string; dot: HTMLElement; on: () => boolean; fli
   })),
   ...(Object.keys(LEVELS) as Level[]).map((l) => ({
     id: l,
-    name: { high: t('Good candidates'), medium: t('Possible candidates'), low: t('Doubtful candidates, up close'), no: t('Not eligible') }[l],
+    name: { high: t('Good candidates'), medium: t('Possible candidates'), low: t('Doubtful candidates'), no: t('Not eligible') }[l],
     dot: h('span', { class: `dot ${l}` }),
     on: () => filters.levels.has(l),
     flip: () => toggle(filters.levels, l),
